@@ -49,6 +49,10 @@ import {
 import { NotificationProvider, useNotifications } from "@/context/NotificationContext";
 import { SocketProvider } from "@/context/SocketContext";
 import { UnreadCountProvider, useUnreadCounts } from "@/context/UnreadCountContext";
+import {
+  InterestDisbursementProvider,
+  useInterestDisbursement,
+} from "@/context/InterestDisbursementContext";
 import { toast } from "sonner";
 import { AdminChatWidget } from "@/components/AdminChatWidget";
 import { selectIsAccessDenied, setAccessDenied } from "@/lib/redux/features/authSlice";
@@ -120,6 +124,7 @@ function DashboardHeader({
 }) {
   const router = useRouter();
   const { unreadCount, notifications } = useNotifications();
+  const { isDisbursing } = useInterestDisbursement();
   const { data: meData } = useGetMeQuery(undefined);
   const loggedInUser = useSelector((state: any) => state.auth.user);
   const user = meData?.data || loggedInUser;
@@ -155,6 +160,18 @@ function DashboardHeader({
       </div>
 
       <div className="flex items-center gap-2 sm:gap-4">
+        {isDisbursing && (
+          <Link
+            href="/dashboard/system-config?tab=disbursement-engine"
+            title="Interest disbursement is running in the background. You can continue working normally."
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#155D5F]/10 border border-[#155D5F]/20 text-[#155D5F] text-xs font-bold hover:bg-[#155D5F]/15 transition-colors animate-in fade-in duration-300"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            <span className="hidden sm:inline whitespace-nowrap">
+              Disbursing interest...
+            </span>
+          </Link>
+        )}
         <Popover>
           <PopoverTrigger asChild>
             <button className="relative flex items-center justify-center h-10 w-10 rounded-full bg-surface hover:bg-surface/80 transition-all border border-border/30 active:scale-90 group cursor-pointer">
@@ -693,7 +710,9 @@ export default function DashboardLayout({
     <SocketProvider>
       <UnreadCountProvider>
         <NotificationProvider>
-          <DashboardLayoutContent>{children}</DashboardLayoutContent>
+          <InterestDisbursementProvider>
+            <DashboardLayoutContent>{children}</DashboardLayoutContent>
+          </InterestDisbursementProvider>
         </NotificationProvider>
       </UnreadCountProvider>
     </SocketProvider>

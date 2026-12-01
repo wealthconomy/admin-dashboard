@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Coins,
@@ -8,14 +8,11 @@ import {
   RotateCw,
   Loader2,
   CheckCircle2,
-  AlertCircle,
   Clock,
-  ArrowUpRight,
   ShieldCheck,
   ArrowRight,
   FileSpreadsheet,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -26,16 +23,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  useGetInterestDisbursementsQuery,
-  useTriggerManualInterestDisbursementMutation,
-} from "@/lib/redux/features/adminApi";
+import { useGetInterestDisbursementsQuery } from "@/lib/redux/features/adminApi";
+import { useInterestDisbursement } from "@/context/InterestDisbursementContext";
 import { format } from "date-fns";
 
 export function InterestDisbursementManager() {
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
-  const [triggerDisbursement, { isLoading: isTriggering }] =
-    useTriggerManualInterestDisbursementMutation();
+  const { isDisbursing, startBackgroundDisbursement } = useInterestDisbursement();
+  const wasDisbursingRef = useRef(isDisbursing);
 
   const {
     data: disbursementsResponse,
@@ -43,6 +38,14 @@ export function InterestDisbursementManager() {
     isFetching: isLogsFetching,
     refetch,
   } = useGetInterestDisbursementsQuery({ limit: 10 });
+
+  // Automatically refresh logs as soon as a background disbursement finishes
+  useEffect(() => {
+    if (wasDisbursingRef.current && !isDisbursing) {
+      refetch();
+    }
+    wasDisbursingRef.current = isDisbursing;
+  }, [isDisbursing, refetch]);
 
   // Safe extraction of items
   const rawData: any = disbursementsResponse?.data || disbursementsResponse;
@@ -76,19 +79,9 @@ export function InterestDisbursementManager() {
     ? format(new Date(latestLog.createdAt), "HH:mm, dd MMM")
     : null;
 
-  const handleTrigger = async () => {
-    try {
-      const res = await triggerDisbursement().unwrap();
-      toast.success(
-        res?.message || "Interest disbursement triggered successfully! Portfolio balances updated."
-      );
-      setIsConfirmOpen(false);
-      refetch();
-    } catch (err: any) {
-      toast.error(
-        err?.data?.message || err?.message || "Failed to trigger interest disbursement."
-      );
-    }
+  const handleTrigger = () => {
+    setIsConfirmOpen(false);
+    startBackgroundDisbursement();
   };
 
   const formatNaira = (koboVal: any) => {
@@ -115,7 +108,12 @@ export function InterestDisbursementManager() {
                 <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
                   Automated Daily Cron Active
                 </Badge>
-                {hasRunToday ? (
+                {isDisbursing ? (
+                  <Badge className="bg-[#155D5F]/10 text-[#155D5F] border border-[#155D5F]/25 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin text-[#155D5F]" />
+                    Running in Background
+                  </Badge>
+                ) : hasRunToday ? (
                   <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                     Today's Run Complete {lastProcessedTime ? `(${lastProcessedTime})` : ""}
@@ -149,22 +147,26 @@ export function InterestDisbursementManager() {
           <Button
             type="button"
             onClick={() => setIsConfirmOpen(true)}
-            disabled={isTriggering || hasRunToday}
+            disabled={isDisbursing || hasRunToday}
             title={
-              hasRunToday
+              isDisbursing
+                ? "Interest disbursement is currently running in the background. You can continue working on other pages."
+                : hasRunToday
                 ? "Interest has already been disbursed for today. The midnight cron will execute next cycle."
-                : "Manually execute interest calculation and balance credits for eligible portfolios."
+                : "Manually execute interest calculation and balance credits for eligible portfolios in the background."
             }
             className={`h-10 px-4 rounded-xl text-xs font-bold gap-2 transition-all shadow-sm ${
-              hasRunToday
+              isDisbursing
+                ? "bg-[#155D5F]/10 text-[#155D5F] border border-[#155D5F]/25 cursor-not-allowed hover:bg-[#155D5F]/10"
+                : hasRunToday
                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-not-allowed hover:bg-emerald-50 opacity-90"
                 : "bg-[#155D5F] hover:bg-[#155D5F]/90 text-white cursor-pointer"
             }`}
           >
-            {isTriggering ? (
+            {isDisbursing ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Disbursing...
+                Disbursing in Background...
               </>
             ) : hasRunToday ? (
               <>
@@ -180,6 +182,17 @@ export function InterestDisbursementManager() {
           </Button>
         </div>
       </div>
+
+      {/* Non-blocking Background Progress Notice */}
+      {isDisbursing && (
+        <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#155D5F]/5 border border-[#155D5F]/20 text-xs text-dark animate-in fade-in duration-200">
+          <Loader2 className="h-4 w-4 text-[#155D5F] animate-spin shrink-0" />
+          <p className="font-medium leading-relaxed">
+            <span className="font-bold text-[#155D5F]">Disbursement is running in the background.</span>{" "}
+            You can freely switch tabs or navigate to other sections of the admin panel — a notification will pop up once it completes.
+          </p>
+        </div>
+      )}
 
       {/* Info Card */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -297,19 +310,24 @@ export function InterestDisbursementManager() {
 
       {/* Confirmation Modal */}
       {isConfirmOpen && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-[24px] w-full max-w-md p-6 shadow-2xl border border-border/50 space-y-4 animate-in zoom-in-95 duration-200">
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200"
+          onClick={() => setIsConfirmOpen(false)}
+        >
+          <div
+            className="bg-white rounded-[24px] w-full max-w-md p-6 shadow-2xl border border-border/50 space-y-4 animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="w-12 h-12 rounded-full bg-[#155D5F]/10 text-[#155D5F] flex items-center justify-center mx-auto">
               <Play className="w-5 h-5 fill-current" />
             </div>
 
             <div className="text-center space-y-1">
               <h3 className="text-lg font-bold font-outfit text-dark">
-                Trigger Interest Disbursement?
+                Run Interest Disbursement in Background?
               </h3>
               <p className="text-xs text-slate/60 leading-relaxed max-w-sm mx-auto">
-                This will trigger an immediate interest calculation and credit eligible portfolios for the current cycle.
-                The action is safe and idempotent.
+                This will calculate and credit interest for eligible portfolios in the background so you can keep working across the admin panel. You will receive a toast notification once it completes. The action is safe and idempotent.
               </p>
             </div>
 
@@ -318,28 +336,17 @@ export function InterestDisbursementManager() {
                 variant="outline"
                 type="button"
                 onClick={() => setIsConfirmOpen(false)}
-                disabled={isTriggering}
-                className="rounded-xl text-xs font-bold px-4"
+                className="rounded-xl text-xs font-bold px-4 cursor-pointer"
               >
                 Cancel
               </Button>
               <Button
                 type="button"
                 onClick={handleTrigger}
-                disabled={isTriggering}
                 className="rounded-xl text-xs font-bold px-5 bg-[#155D5F] hover:bg-[#155D5F]/90 text-white gap-2 cursor-pointer shadow-sm"
               >
-                {isTriggering ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Processing...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Confirm & Run
-                  </>
-                )}
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Run in Background
               </Button>
             </div>
           </div>

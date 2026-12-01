@@ -280,6 +280,22 @@ export default function SystemConfigPage() {
     "settings" | "app-release" | "interest-rates" | "disbursement-engine" | "penalties" | "email"
   >("settings");
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    if (
+      tabParam === "settings" ||
+      tabParam === "app-release" ||
+      tabParam === "interest-rates" ||
+      tabParam === "disbursement-engine" ||
+      tabParam === "penalties" ||
+      tabParam === "email"
+    ) {
+      setActiveTab(tabParam);
+    }
+  }, []);
+
   // Email Template Modal State
   const [editingTemplate, setEditingTemplate] = useState<any | null>(null);
   const [templateHtml, setTemplateHtml] = useState("");
