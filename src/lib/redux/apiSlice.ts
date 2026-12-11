@@ -58,6 +58,8 @@ export const apiSlice = createApi({
     'AssessmentSubmission',
     'InterestTiers',
     'InterestDisbursements',
+    'Deposits',
+    'Withdrawals',
   ],
   endpoints: () => ({}),
 });

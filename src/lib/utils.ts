@@ -50,3 +50,39 @@ export function formatCurrencyInText(text?: string | null): string {
   return formatted;
 }
 
+/**
+ * Formats a kobo amount (string, number, or bigint) into Naira currency string (e.g. "500000" -> "₦5,000.00").
+ */
+export function formatKoboToNaira(
+  kobo: string | number | bigint | null | undefined
+): string {
+  if (kobo === null || kobo === undefined || kobo === "") return "₦0.00";
+  const cleaned =
+    typeof kobo === "string" ? kobo.replace(/,/g, "").trim() : kobo;
+  const numeric = Number(cleaned);
+  if (!Number.isFinite(numeric)) return "₦0.00";
+  const naira = numeric / 100;
+  return `₦${naira.toLocaleString("en-NG", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/**
+ * Converts a Naira input (number or numeric string) into a kobo integer string (e.g. 5000.5 -> "500050").
+ * Returns null if the input is not a valid positive number.
+ */
+export function nairaToKoboString(nairaInput: string | number): string | null {
+  const cleaned =
+    typeof nairaInput === "string"
+      ? nairaInput.replace(/,/g, "").trim()
+      : String(nairaInput);
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const kobo = Math.round(num * 100);
+  if (kobo <= 0) return null;
+  return String(kobo);
+}
+
+

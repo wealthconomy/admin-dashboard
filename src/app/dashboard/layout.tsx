@@ -21,6 +21,8 @@ import {
   X,
   Activity,
   ArrowRightLeft,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   Bell,
   Trash2,
   CheckCircle2,
@@ -57,6 +59,7 @@ import { toast } from "sonner";
 import { AdminChatWidget } from "@/components/AdminChatWidget";
 import { selectIsAccessDenied, setAccessDenied } from "@/lib/redux/features/authSlice";
 import { useGetWealthGroupReportsQuery } from "@/lib/redux/features/supportApi";
+import { useGetAdminWithdrawalsQuery } from "@/lib/redux/features/paymentsApi";
 
 interface SubItem {
   name: string;
@@ -95,6 +98,16 @@ const sidebarItems: SidebarItem[] = [
         href: "/dashboard/users/transactions",
         icon: ArrowRightLeft,
       },
+      {
+        name: "Deposits",
+        href: "/dashboard/users/deposits",
+        icon: ArrowDownToLine,
+      },
+      {
+        name: "Withdrawals",
+        href: "/dashboard/users/withdrawals",
+        icon: ArrowUpFromLine,
+      },
     ],
   },
   { name: "Blog Management", icon: BookOpen, href: "/dashboard/blog" },
@@ -112,7 +125,7 @@ const sidebarItems: SidebarItem[] = [
   { name: "Account Settings", icon: Settings, href: "/dashboard/settings" },
 ];
 
-import { checkRoutePermission, getFirstAllowedRoute, syncUserPermissionsCache } from "@/lib/permissions";
+import { checkRoutePermission, getFirstAllowedRoute, hasPermission, syncUserPermissionsCache } from "@/lib/permissions";
 
 function DashboardHeader({ 
   setIsSidebarOpen, 
@@ -323,6 +336,57 @@ function DashboardLayoutContent({
   const loggedInUser = useSelector((state: any) => state.auth.user);
   const userMe = meData?.data || loggedInUser;
 
+  const canViewTransactions = hasPermission("transactions:view", userMe);
+  const { data: pendingManualWithdrawalsData } = useGetAdminWithdrawalsQuery(
+    { provider: "MANUAL", status: "PENDING", limit: 50 },
+    {
+      skip: !canViewTransactions,
+      pollingInterval: 30000,
+      refetchOnFocus: true,
+    }
+  );
+
+  const pendingManualWithdrawalsCount = useMemo(() => {
+    if (!pendingManualWithdrawalsData) return 0;
+    const inner = pendingManualWithdrawalsData?.data ?? pendingManualWithdrawalsData;
+    if (typeof inner?.totalCount === "number") return inner.totalCount;
+    if (typeof inner?.total === "number") return inner.total;
+    if (typeof inner?.meta?.total === "number") return inner.meta.total;
+    const items = Array.isArray(inner?.items)
+      ? inner.items
+      : Array.isArray(inner?.withdrawals)
+      ? inner.withdrawals
+      : Array.isArray(inner)
+      ? inner
+      : [];
+    return items.length;
+  }, [pendingManualWithdrawalsData]);
+
+  // Trigger a live toast alert whenever new pending manual withdrawals arrive
+  const prevPendingWithdrawalsRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pendingManualWithdrawalsData) return;
+    if (
+      prevPendingWithdrawalsRef.current !== null &&
+      pendingManualWithdrawalsCount > prevPendingWithdrawalsRef.current
+    ) {
+      const diff =
+        pendingManualWithdrawalsCount - prevPendingWithdrawalsRef.current;
+      toast.info(
+        `${diff} new manual withdrawal request${diff === 1 ? "" : "s"} pending`,
+        {
+          description: `You now have ${pendingManualWithdrawalsCount} pending manual withdrawal${pendingManualWithdrawalsCount === 1 ? "" : "s"} awaiting payout.`,
+          duration: 10000,
+          action: {
+            label: "View Withdrawals",
+            onClick: () => router.push("/dashboard/users/withdrawals"),
+          },
+        }
+      );
+    }
+    prevPendingWithdrawalsRef.current = pendingManualWithdrawalsCount;
+  }, [pendingManualWithdrawalsCount, pendingManualWithdrawalsData, router]);
+
   // Mount effect to eliminate SSR hydration mismatch
   useEffect(() => {
     setMounted(true);
@@ -434,6 +498,18 @@ function DashboardLayoutContent({
                           {totalSupportUnread}
                         </span>
                       )}
+                      {item.name === "User Operations" && pendingManualWithdrawalsCount > 0 && (
+                        <span
+                          title={`${pendingManualWithdrawalsCount} pending manual withdrawal(s)`}
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                            isActive || isChildActive
+                              ? "bg-white text-primary"
+                              : "bg-primary text-white"
+                          }`}
+                        >
+                          {pendingManualWithdrawalsCount}
+                        </span>
+                      )}
                       {item.name === "Group Reports" && pendingReportsCount > 0 && (
                         <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
                           isActive || isChildActive ? "bg-white text-primary" : "bg-primary text-white"
@@ -459,14 +535,21 @@ function DashboardLayoutContent({
                           <Link
                             key={sub.name}
                             href={sub.href}
-                            className={`flex items-center gap-3 px-4 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
+                            className={`flex items-center justify-between gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
                               isSubActive
                                 ? "text-primary bg-primary/5 font-bold"
                                 : "text-slate hover:text-primary hover:bg-surface"
                             }`}
                           >
-                            <sub.icon className="h-4 w-4" />
-                            {sub.name}
+                            <span className="flex items-center gap-3">
+                              <sub.icon className="h-4 w-4" />
+                              {sub.name}
+                            </span>
+                            {sub.name === "Withdrawals" && pendingManualWithdrawalsCount > 0 && (
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
+                                {pendingManualWithdrawalsCount}
+                              </span>
+                            )}
                           </Link>
                         );
                       })}
@@ -554,6 +637,17 @@ function DashboardLayoutContent({
                               {totalSupportUnread}
                             </span>
                           )}
+                          {item.name === "User Operations" && pendingManualWithdrawalsCount > 0 && (
+                            <span
+                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                isActive || isChildActive
+                                  ? "bg-white text-primary"
+                                  : "bg-primary text-white"
+                              }`}
+                            >
+                              {pendingManualWithdrawalsCount}
+                            </span>
+                          )}
                           {item.name === "Group Reports" && pendingReportsCount > 0 && (
                             <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
                               isActive || isChildActive ? "bg-white text-primary" : "bg-primary text-white"
@@ -580,14 +674,21 @@ function DashboardLayoutContent({
                                 key={sub.name}
                                 href={sub.href}
                                 onClick={() => setIsSidebarOpen(false)}
-                                className={`flex items-center gap-3 px-4 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
+                                className={`flex items-center justify-between gap-2 px-4 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
                                   isSubActive
                                     ? "text-primary bg-primary/5 font-bold"
                                     : "text-slate hover:text-primary hover:bg-surface"
                                 }`}
                               >
-                                <sub.icon className="h-4 w-4" />
-                                {sub.name}
+                                <span className="flex items-center gap-3">
+                                  <sub.icon className="h-4 w-4" />
+                                  {sub.name}
+                                </span>
+                                {sub.name === "Withdrawals" && pendingManualWithdrawalsCount > 0 && (
+                                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
+                                    {pendingManualWithdrawalsCount}
+                                  </span>
+                                )}
                               </Link>
                             );
                           })}

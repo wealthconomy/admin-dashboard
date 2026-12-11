@@ -42,6 +42,10 @@ import {
   useResetUserPasswordMutation,
   useResetUserMfaMutation
 } from "@/lib/redux/features/adminApi";
+import { useGetMeQuery } from "@/lib/redux/features/authApi";
+import { useSelector } from "react-redux";
+import { hasPermission } from "@/lib/permissions";
+import { ManualDepositModal } from "@/components/dashboard/users/ManualDepositModal";
 
 const normalizePlan = (str: string) => (str || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
 
@@ -193,6 +197,14 @@ export default function UserDetailPage({ params }: { params?: Promise<{ id: stri
   const [suspendStep, setSuspendStep] = useState(1);
   const [suspendUser, setSuspendUser] = useState<any | null>(null);
   const [modalMode, setModalMode] = useState<"suspend" | "block">("suspend");
+  const [isManualDepositOpen, setIsManualDepositOpen] = useState(false);
+
+  const { data: meData } = useGetMeQuery(undefined);
+  const authUser = useSelector((state: any) => state.auth?.user);
+  const canEditTransactions = hasPermission(
+    "transactions:edit",
+    meData?.data || authUser
+  );
   const [suspendData, setSuspendData] = useState({
     reason: "",
     duration: "30 Days",
@@ -356,6 +368,17 @@ export default function UserDetailPage({ params }: { params?: Promise<{ id: stri
                 </Badge>
               );
             })()}
+            {canEditTransactions && userStatus !== "Deleted" && (
+              <Button
+                type="button"
+                onClick={() => setIsManualDepositOpen(true)}
+                className="h-10 px-4 rounded-xl bg-[#155D5F] hover:bg-[#155D5F]/90 text-white text-xs font-bold gap-2 shadow-sm transition-all active:scale-95 cursor-pointer"
+                title="Credit user wallet via manual deposit"
+              >
+                <Wallet className="h-4 w-4" />
+                Credit Wallet
+              </Button>
+            )}
             <button 
               onClick={() => router.push(`/dashboard/users/${resolvedId}/credentials`)}
               className="p-2.5 hover:bg-white rounded-xl transition-all border border-[#C5C5C5] shadow-sm bg-white/50 active:scale-95 cursor-pointer"
@@ -706,6 +729,26 @@ export default function UserDetailPage({ params }: { params?: Promise<{ id: stri
           </div>
         </div>
       )}
+      {/* Manual Deposit / Credit Wallet Modal */}
+      <ManualDepositModal
+        user={
+          user
+            ? {
+                id: resolvedId,
+                name:
+                  `${user?.firstName || ""} ${user?.lastName || ""}`.trim() ||
+                  user?.name ||
+                  "User",
+                email: user?.email || "",
+                walletBalanceKobo:
+                  user?.walletBalance ?? user?.wallet?.balance ?? null,
+              }
+            : null
+        }
+        isOpen={isManualDepositOpen}
+        onClose={() => setIsManualDepositOpen(false)}
+        onSuccess={() => refetch()}
+      />
     </div>
   );
 }

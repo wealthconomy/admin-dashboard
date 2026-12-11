@@ -46,6 +46,13 @@ import {
   useUnblockUserMutation,
   useLazyDownloadUsersReportQuery
 } from "@/lib/redux/features/usersApi";
+import { useGetMeQuery } from "@/lib/redux/features/authApi";
+import { useSelector } from "react-redux";
+import { hasPermission } from "@/lib/permissions";
+import {
+  ManualDepositModal,
+  ManualDepositTargetUser,
+} from "@/components/dashboard/users/ManualDepositModal";
 
 // Helper to extract the safe array from backend response wrapper
 const getSafeArray = (data: any) => {
@@ -88,6 +95,15 @@ export default function UsersPage() {
   const [suspendStep, setSuspendStep] = useState(1); 
   const [suspendUser, setSuspendUser] = useState<any | null>(null);
   const [modalMode, setModalMode] = useState<"suspend" | "block">("suspend");
+  const [manualDepositTarget, setManualDepositTarget] =
+    useState<ManualDepositTargetUser | null>(null);
+
+  const { data: meData } = useGetMeQuery(undefined);
+  const authUser = useSelector((state: any) => state.auth?.user);
+  const canEditTransactions = hasPermission(
+    "transactions:edit",
+    meData?.data || authUser
+  );
   const [suspendData, setSuspendData] = useState({
     reason: "",
     duration: "30 Days"
@@ -781,6 +797,23 @@ export default function UsersPage() {
                           <FileText className="h-3.5 w-3.5 text-blue-500" />
                           KYC Credentials
                         </DropdownMenuItem>
+                        {canEditTransactions && user.status !== "Deleted" && (
+                          <DropdownMenuItem
+                            onClick={() =>
+                              setManualDepositTarget({
+                                id: user.id,
+                                name: user.name,
+                                email: user.email,
+                                walletBalanceKobo:
+                                  user.walletBalance ?? user.wallet?.balance ?? null,
+                              })
+                            }
+                            className="py-2.5 px-4 text-xs font-bold text-[#155D5F] focus:bg-[#E8F3F3] cursor-pointer rounded-xl gap-2"
+                          >
+                            <Wallet className="h-3.5 w-3.5 text-[#155D5F]" />
+                            Credit Wallet
+                          </DropdownMenuItem>
+                        )}
                         {user.status === "Active" ? (
                           <>
                             <DropdownMenuItem onClick={() => { setSuspendUser(user); setModalMode("suspend"); }} className="py-2.5 px-4 text-xs font-bold text-orange-500 focus:bg-orange-50 cursor-pointer rounded-xl gap-2">
@@ -880,6 +913,22 @@ export default function UsersPage() {
                     <DropdownMenuItem onClick={() => router.push(`/dashboard/users/${user.id}/credentials`)} className="py-2 px-3 text-xs font-bold">
                       <FileText className="h-3.5 w-3.5 text-blue-500 mr-2" /> KYC Credentials
                     </DropdownMenuItem>
+                    {canEditTransactions && user.status !== "Deleted" && (
+                      <DropdownMenuItem
+                        onClick={() =>
+                          setManualDepositTarget({
+                            id: user.id,
+                            name: user.name,
+                            email: user.email,
+                            walletBalanceKobo:
+                              user.walletBalance ?? user.wallet?.balance ?? null,
+                          })
+                        }
+                        className="py-2 px-3 text-xs font-bold text-[#155D5F]"
+                      >
+                        <Wallet className="h-3.5 w-3.5 text-[#155D5F] mr-2" /> Credit Wallet
+                      </DropdownMenuItem>
+                    )}
                     {user.status === "Deleted" ? (
                       <DropdownMenuItem disabled className="py-2 px-3 text-xs font-bold text-slate/40 cursor-not-allowed">
                         <Trash2 className="h-3.5 w-3.5 mr-2" /> Account Deleted
@@ -1176,6 +1225,13 @@ export default function UsersPage() {
           </div>
         </div>
       )}
+      {/* Manual Deposit / Credit Wallet Modal */}
+      <ManualDepositModal
+        user={manualDepositTarget}
+        isOpen={Boolean(manualDepositTarget)}
+        onClose={() => setManualDepositTarget(null)}
+        onSuccess={() => refetch()}
+      />
     </div>
   );
 }

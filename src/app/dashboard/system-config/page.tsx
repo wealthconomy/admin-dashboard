@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Loader2, Save, ChevronDown, Info, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
 } from "@/lib/redux/features/adminApi";
 import { InterestRateTiersManager } from "@/components/dashboard/system-config/InterestRateTiersManager";
 import { InterestDisbursementManager } from "@/components/dashboard/system-config/InterestDisbursementManager";
+import { PaymentProviderSettings } from "@/components/dashboard/system-config/PaymentProviderSettings";
 
 // ─── App Release Helpers ───────────────────────────────────────────────────────
 
@@ -301,9 +302,27 @@ export default function SystemConfigPage() {
   const [templateHtml, setTemplateHtml] = useState("");
   const [previewEmail, setPreviewEmail] = useState("");
 
+  const systemConfigMap = useMemo(() => {
+    const rawItems =
+      systemConfigData?.data?.items ||
+      systemConfigData?.items ||
+      (Array.isArray(systemConfigData?.data) ? systemConfigData.data : []) ||
+      (Array.isArray(systemConfigData) ? systemConfigData : []);
+
+    const map: Record<string, string> = {};
+    if (Array.isArray(rawItems)) {
+      rawItems.forEach((item: any) => {
+        if (item?.key) {
+          map[item.key] = String(item.value ?? "");
+        }
+      });
+    }
+    return map;
+  }, [systemConfigData]);
+
   useEffect(() => {
     if (settingsData?.data) {
-      setFormState({
+      setFormState((prev) => ({
         REFERRAL_ENABLED:
           settingsData.data.REFERRAL_ENABLED === "true" ||
           settingsData.data.REFERRAL_ENABLED === true,
@@ -312,10 +331,13 @@ export default function SystemConfigPage() {
           settingsData.data.MAINTENANCE_MODE === "true" ||
           settingsData.data.MAINTENANCE_MODE === true,
         ACTIVE_PAYMENT_PROVIDER:
-          settingsData.data.ACTIVE_PAYMENT_PROVIDER || "PAGA",
-      });
+          systemConfigMap["ACTIVE_PAYMENT_PROVIDER"] ||
+          settingsData.data.ACTIVE_PAYMENT_PROVIDER ||
+          prev.ACTIVE_PAYMENT_PROVIDER ||
+          "PAGA",
+      }));
     }
-  }, [settingsData]);
+  }, [settingsData, systemConfigMap]);
 
   useEffect(() => {
     const rawItems =
@@ -951,25 +973,22 @@ export default function SystemConfigPage() {
                       }
                     />
                   </div>
-
-                  {/* Active Payment Provider (PAGA Only) */}
-                  <div className="flex items-center justify-between p-4 bg-white border border-border/50 rounded-xl">
-                    <div>
-                      <Label className="text-sm font-bold text-dark block mb-1">
-                        Active Payment Provider
-                      </Label>
-                      <span className="text-xs font-medium text-slate/60">
-                        Primary transaction gateway configured on the platform.
-                      </span>
-                    </div>
-                    <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 font-bold px-3 py-1.5 rounded-xl text-xs flex items-center gap-2">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      Paga Gateway (
-                      {formState.ACTIVE_PAYMENT_PROVIDER || "PAGA"})
-                    </Badge>
-                  </div>
                 </div>
               </div>
+
+              {/* Payment Provider & Manual Deposit Settings */}
+              <PaymentProviderSettings
+                configMap={systemConfigMap}
+                fallbackProvider={formState.ACTIVE_PAYMENT_PROVIDER}
+                isLoading={isLoadingConfig}
+                onSaved={async (newProvider) => {
+                  setFormState((prev) => ({
+                    ...prev,
+                    ACTIVE_PAYMENT_PROVIDER: newProvider,
+                  }));
+                  await refetchConfig();
+                }}
+              />
 
               {/* Referral Settings */}
               <div className="bg-surface/30 border border-border/50 rounded-[20px] p-8">

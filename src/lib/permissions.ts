@@ -13,6 +13,8 @@ export const DASHBOARD_PAGES: DashboardPage[] = [
   { path: "/dashboard/users", label: "User Management", permissions: ["users:view", "users:edit"] },
   { path: "/dashboard/users/activities", label: "Activities Management", permissions: ["activities:view"] },
   { path: "/dashboard/users/transactions", label: "Transaction Management", permissions: ["transactions:view", "transactions:edit"] },
+  { path: "/dashboard/users/deposits", label: "Deposits Management", permissions: ["transactions:view", "transactions:edit"] },
+  { path: "/dashboard/users/withdrawals", label: "Withdrawals Management", permissions: ["transactions:view", "transactions:edit"] },
   { path: "/dashboard/blog", label: "Blog Management", permissions: ["blogs:view", "blogs:edit"] },
   { path: "/dashboard/library", label: "Library Management", permissions: ["library:view", "library:edit"] },
   { path: "/dashboard/assessments", label: "Financial Assessments", permissions: ["assessments:view", "assessments:edit"] },
@@ -191,6 +193,77 @@ export function checkRoutePermission(pathname: string, user?: any): boolean {
     const requiredPerms = PAGE_PERMISSIONS_MAP[matchingSection] || [];
     if (requiredPerms.some((perm) => permissions.includes(perm))) return true;
     if (allowedPages.includes(matchingSection)) return true;
+    // Allow deposits/withdrawals if legacy role granted Transaction Management page access
+    if (
+      (matchingSection === "/dashboard/users/deposits" ||
+        matchingSection === "/dashboard/users/withdrawals") &&
+      allowedPages.includes("/dashboard/users/transactions")
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks whether the current admin user holds a specific semantic permission (e.g. "transactions:view", "transactions:edit").
+ */
+export function hasPermission(requiredPermission: string, user?: any): boolean {
+  let role = user?.adminRole || user?.role;
+  let allowedPages: string[] =
+    user?.allowedPages ||
+    user?.customRole?.allowedPages ||
+    user?.teamMember?.allowedPages ||
+    [];
+  let permissions: string[] =
+    user?.permissions ||
+    user?.customRole?.permissions ||
+    user?.teamMember?.customRole?.permissions ||
+    [];
+
+  if (allowedPages.length === 0 && permissions.length === 0) {
+    const cached = getCachedUserPermissions();
+    if (cached.role && !role) role = cached.role;
+    if (cached.allowedPages.length > 0) allowedPages = cached.allowedPages;
+    if (cached.permissions.length > 0) permissions = cached.permissions;
+  }
+
+  const normalizedRole = String(role || "")
+    .toUpperCase()
+    .replace(/[\s_-]/g, "");
+
+  if (normalizedRole === "SUPERADMIN" || normalizedRole === "SUPERADMINISTRATOR") {
+    return true;
+  }
+
+  if (
+    normalizedRole === "ADMIN" &&
+    !user?.customRole &&
+    !user?.customRoleId &&
+    allowedPages.length === 0 &&
+    permissions.length === 0
+  ) {
+    return true;
+  }
+
+  if (permissions.includes("*") || allowedPages.includes("*")) {
+    return true;
+  }
+
+  if (permissions.length > 0) {
+    if (permissions.includes(requiredPermission)) return true;
+    // Grant :view automatically if user holds :edit for the same resource
+    if (requiredPermission.endsWith(":view")) {
+      const editVariant = requiredPermission.replace(/:view$/, ":edit");
+      if (permissions.includes(editVariant)) return true;
+    }
+    return false;
+  }
+
+  if (allowedPages.length > 0) {
+    const derived = deriveSemanticPermissions(allowedPages);
+    if (derived.includes("*") || derived.includes(requiredPermission)) return true;
   }
 
   return false;
