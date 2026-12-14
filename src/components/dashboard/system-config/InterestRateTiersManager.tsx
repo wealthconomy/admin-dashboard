@@ -49,6 +49,8 @@ import {
 import {
   InterestTierConfirmModal,
   ConfirmDetail,
+  NEW_PLANS_NOTICE,
+  WEALTH_FLEX_NOTICE,
 } from "./InterestTierConfirmModal";
 
 const tierDetails = (t: InterestTier): ConfirmDetail[] => [
@@ -247,10 +249,11 @@ export function InterestRateTiersManager() {
             Rates by amount and duration
           </h3>
           <p className="text-xs font-medium text-slate/60 mt-1 leading-relaxed">
-            Tiers decide the interest rate for new plans by deposit amount and
-            lock duration. If no product-specific tier matches, the platform
-            fallback tier applies. Changes apply to new plans only; existing
-            plans keep their rate.
+            Tiers decide the interest rate by deposit amount and lock duration.
+            If no product-specific tier matches, the platform fallback tier
+            applies. Fixed plans keep their locked rate from creation, while
+            WealthFlex dynamically re-resolves its active tier on every
+            disbursement run.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -446,6 +449,11 @@ export function InterestRateTiersManager() {
         title={pendingSave?.tierId ? "Confirm tier update" : "Confirm new tier"}
         description="Review the tier before saving."
         details={saveDetails}
+        notice={
+          pendingSave?.payload.portfolioType === "WEALTH_FLEX"
+            ? WEALTH_FLEX_NOTICE
+            : NEW_PLANS_NOTICE
+        }
         confirmLabel={pendingSave?.tierId ? "Save changes" : "Create tier"}
         isLoading={isSaving}
         onConfirm={handleConfirmSave}
@@ -457,6 +465,11 @@ export function InterestRateTiersManager() {
         title="Delete rate tier?"
         description="This cannot be undone."
         details={pendingDelete ? tierDetails(pendingDelete) : []}
+        notice={
+          pendingDelete?.portfolioType === "WEALTH_FLEX"
+            ? WEALTH_FLEX_NOTICE
+            : NEW_PLANS_NOTICE
+        }
         confirmLabel="Delete tier"
         tone="danger"
         isLoading={isDeleting}
@@ -470,6 +483,11 @@ export function InterestRateTiersManager() {
           pendingToggle?.isActive ? "Deactivate rate tier?" : "Activate rate tier?"
         }
         details={pendingToggle ? tierDetails(pendingToggle) : []}
+        notice={
+          pendingToggle?.portfolioType === "WEALTH_FLEX"
+            ? WEALTH_FLEX_NOTICE
+            : NEW_PLANS_NOTICE
+        }
         confirmLabel={pendingToggle?.isActive ? "Deactivate" : "Activate"}
         isLoading={isUpdating}
         onConfirm={handleConfirmToggle}

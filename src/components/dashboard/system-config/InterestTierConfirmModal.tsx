@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 export const NEW_PLANS_NOTICE =
   "Applies to new plans only. Existing plans keep their locked rate.";
 
+export const WEALTH_FLEX_NOTICE =
+  "WealthFlex is variable-rate — this change applies to both existing and new WealthFlex balances on the next disbursement run.";
+
 export interface ConfirmDetail {
   label: string;
   value: string;
