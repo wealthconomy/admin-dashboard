@@ -20,7 +20,6 @@ export const TIER_PRODUCTS: Array<{ key: TierProductKey; label: string }> = [
   { key: "WEALTH_GOAL", label: "WealthGoal" },
   { key: "WEALTH_FAM", label: "WealthFam" },
   { key: "WEALTH_FLOW", label: "WealthFlow" },
-  { key: "WEALTH_GROUP", label: "WealthGroup" },
   { key: "FALLBACK", label: "All products (fallback)" },
 ];
 

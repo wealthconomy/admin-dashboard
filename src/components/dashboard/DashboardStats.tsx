@@ -106,7 +106,7 @@ export function DashboardStats({ timeFilter, setTimeFilter }: DashboardStatsProp
     },
     {
       title: "Total Withdrawal",
-      value: formatValue(data?.totalWithdrawal, "₦0.00"),
+      value: formatValue(data?.totalWithdrawal, "₦0.00", true),
       subtext: formatSubtext(data?.totalWithdrawal, "all time"),
       trend: data?.totalWithdrawal?.trend,
       icon: CreditCard,

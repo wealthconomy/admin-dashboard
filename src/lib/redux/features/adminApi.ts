@@ -8,8 +8,7 @@ export type InterestTierPortfolioType =
   | "WEALTH_FLEX"
   | "WEALTH_GOAL"
   | "WEALTH_FAM"
-  | "WEALTH_FLOW"
-  | "WEALTH_GROUP";
+  | "WEALTH_FLOW";
 
 export interface InterestTier {
   id: string;
