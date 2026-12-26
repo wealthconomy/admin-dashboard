@@ -143,7 +143,9 @@ function safeFormatDate(raw?: string | null): string {
 }
 
 function isWebUrl(url?: string | null): boolean {
-  return Boolean(url && (url.startsWith("http://") || url.startsWith("https://")));
+  return Boolean(
+    url && (url.startsWith("http://") || url.startsWith("https://")),
+  );
 }
 
 function isPdfUrl(url?: string | null): boolean {
@@ -191,7 +193,7 @@ export default function CredentialsVerificationPage() {
     useUpdateOverallKycStatusMutation();
 
   const [activeLightboxImage, setActiveLightboxImage] = useState<string | null>(
-    null
+    null,
   );
   const [rejectTarget, setRejectTarget] = useState<RejectTarget>(null);
   const [rejectionInput, setRejectionInput] = useState("");
@@ -206,7 +208,7 @@ export default function CredentialsVerificationPage() {
 
   const { profile, status: kycStatusObj } = useMemo(
     () => unwrapKycDetail(kycDetailResponse),
-    [kycDetailResponse]
+    [kycDetailResponse],
   );
 
   const resolvedIdType = profile.idType || user?.idType || "Government ID";
@@ -261,20 +263,20 @@ export default function CredentialsVerificationPage() {
   const utilityProvider = profile.utilityProvider || "Utility Bill";
 
   const tier1Status = normalizeTierStatus(
-    kycStatusObj.tier1Status ?? profile.tier1Status
+    kycStatusObj.tier1Status ?? profile.tier1Status,
   );
   const tier2Status = normalizeTierStatus(
-    kycStatusObj.tier2Status ?? profile.tier2Status
+    kycStatusObj.tier2Status ?? profile.tier2Status,
   );
   const tier3Status = normalizeTierStatus(
-    kycStatusObj.tier3Status ?? profile.tier3Status
+    kycStatusObj.tier3Status ?? profile.tier3Status,
   );
 
   const currentLevel =
     kycStatusObj.currentLevel ?? profile.kycLevel ?? user?.kycLevel ?? 0;
 
   const overallStatus = normalizeTierStatus(
-    kycStatusObj.status ?? profile.kycStatus ?? user?.kycStatus
+    kycStatusObj.status ?? profile.kycStatus ?? user?.kycStatus,
   );
 
   const hasIdSubmission = Boolean(idImageUrl || idNumber);
@@ -284,26 +286,26 @@ export default function CredentialsVerificationPage() {
 
   const idDocStatus = normalizeDocStatus(
     profile.idStatus ?? profile.passportStatus ?? profile.ninStatus,
-    hasIdSubmission
+    hasIdSubmission,
   );
   const faceDocStatus = normalizeDocStatus(
     profile.faceStatus ?? (profile.faceVerified ? "Approved" : undefined),
-    hasFaceSubmission
+    hasFaceSubmission,
   );
   const bvnDocStatus = normalizeDocStatus(
     profile.bvnStatus ??
       (profile.bvnProviderVerified
         ? "Approved"
         : tier2Status === "VERIFIED"
-        ? "Approved"
-        : tier2Status === "REJECTED"
-        ? "Rejected"
-        : undefined),
-    hasBvnSubmission
+          ? "Approved"
+          : tier2Status === "REJECTED"
+            ? "Rejected"
+            : undefined),
+    hasBvnSubmission,
   );
   const utilityDocStatus = normalizeDocStatus(
     profile.utilityStatus,
-    hasUtilitySubmission
+    hasUtilitySubmission,
   );
 
   const idRejectionReason =
@@ -336,7 +338,7 @@ export default function CredentialsVerificationPage() {
   const handleDocumentReview = async (
     target: "ID" | "FACE" | "BVN" | "UTILITY",
     nextStatus: "Approved" | "Rejected",
-    reason?: string
+    reason?: string,
   ) => {
     if (!canEditKyc || isBusy) return;
     setBusyAction(`doc:${target}:${nextStatus}`);
@@ -348,10 +350,10 @@ export default function CredentialsVerificationPage() {
         target === "ID"
           ? resolvedIdType
           : target === "FACE"
-          ? "Selfie"
-          : target === "BVN"
-          ? "BVN"
-          : "Proof of Address";
+            ? "Selfie"
+            : target === "BVN"
+              ? "BVN"
+              : "Proof of Address";
 
       const trimmedReason = reason?.trim();
       await reviewKycDocuments({
@@ -377,7 +379,7 @@ export default function CredentialsVerificationPage() {
   const handleTierAction = async (
     tier: 1 | 2 | 3,
     nextStatus: "VERIFIED" | "REJECTED",
-    reason?: string
+    reason?: string,
   ) => {
     if (!canEditKyc || isBusy) return;
     setBusyAction(`tier:${tier}:${nextStatus}`);
@@ -394,7 +396,7 @@ export default function CredentialsVerificationPage() {
       toast.success(
         nextStatus === "VERIFIED"
           ? `KYC ${tier} verified`
-          : `KYC ${tier} rejected`
+          : `KYC ${tier} rejected`,
       );
       await refreshAll();
     } catch (err: any) {
@@ -466,7 +468,7 @@ export default function CredentialsVerificationPage() {
     url: string | null,
     label: string,
     emptyText: string,
-    fallbackIcon: "camera" | "image" = "image"
+    fallbackIcon: "camera" | "image" = "image",
   ) => {
     if (isWebUrl(url) && url) {
       if (isPdfUrl(url)) {
@@ -661,7 +663,7 @@ export default function CredentialsVerificationPage() {
                 idImageUrl,
                 resolvedIdType,
                 "No ID uploaded",
-                "image"
+                "image",
               )}
 
               {idDocStatus === "Rejected" && idRejectionReason && (
@@ -723,7 +725,7 @@ export default function CredentialsVerificationPage() {
                 faceImageUrl,
                 "Selfie",
                 "No selfie uploaded",
-                "camera"
+                "camera",
               )}
 
               {faceDocStatus === "Rejected" && faceRejectionReason && (
@@ -774,7 +776,9 @@ export default function CredentialsVerificationPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={isBusy || (!canApproveTier1 && tier1Status === "NOT_STARTED")}
+                disabled={
+                  isBusy || (!canApproveTier1 && tier1Status === "NOT_STARTED")
+                }
                 onClick={() => {
                   setRejectionInput("");
                   setRejectTarget("TIER_1");
@@ -785,7 +789,9 @@ export default function CredentialsVerificationPage() {
               </Button>
               <Button
                 type="button"
-                disabled={isBusy || !canApproveTier1 || tier1Status === "VERIFIED"}
+                disabled={
+                  isBusy || !canApproveTier1 || tier1Status === "VERIFIED"
+                }
                 onClick={() => handleTierAction(1, "VERIFIED")}
                 className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
@@ -996,7 +1002,9 @@ export default function CredentialsVerificationPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={isBusy || (!canApproveTier2 && tier2Status === "NOT_STARTED")}
+                disabled={
+                  isBusy || (!canApproveTier2 && tier2Status === "NOT_STARTED")
+                }
                 onClick={() => {
                   setRejectionInput("");
                   setRejectTarget("TIER_2");
@@ -1007,7 +1015,9 @@ export default function CredentialsVerificationPage() {
               </Button>
               <Button
                 type="button"
-                disabled={isBusy || !canApproveTier2 || tier2Status === "VERIFIED"}
+                disabled={
+                  isBusy || !canApproveTier2 || tier2Status === "VERIFIED"
+                }
                 onClick={() => handleTierAction(2, "VERIFIED")}
                 className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
@@ -1077,7 +1087,7 @@ export default function CredentialsVerificationPage() {
                 addressDocUrl,
                 "Proof of Address",
                 "No document uploaded",
-                "image"
+                "image",
               )}
 
               {utilityDocStatus === "Rejected" && utilityRejectionReason && (
@@ -1130,7 +1140,9 @@ export default function CredentialsVerificationPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={isBusy || (!canApproveTier3 && tier3Status === "NOT_STARTED")}
+                disabled={
+                  isBusy || (!canApproveTier3 && tier3Status === "NOT_STARTED")
+                }
                 onClick={() => {
                   setRejectionInput("");
                   setRejectTarget("TIER_3");
@@ -1141,7 +1153,9 @@ export default function CredentialsVerificationPage() {
               </Button>
               <Button
                 type="button"
-                disabled={isBusy || !canApproveTier3 || tier3Status === "VERIFIED"}
+                disabled={
+                  isBusy || !canApproveTier3 || tier3Status === "VERIFIED"
+                }
                 onClick={() => handleTierAction(3, "VERIFIED")}
                 className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
