@@ -730,25 +730,64 @@ export default function UsersPage() {
                   <td className="py-3 px-3 text-center">
                     <span
                       onClick={() => router.push(`/dashboard/users/${user.id}/credentials`)}
-                      className="cursor-pointer inline-block"
-                      title="Click to view KYC Credentials"
+                      className="cursor-pointer inline-flex flex-col items-center gap-1"
+                      title="Click to review 3-tier KYC credentials"
                     >
-                      {user.kycStatus === "VERIFIED" || user.kycStatus === "verified" || user.kycVerified ? (
-                        <Badge className="bg-emerald-50 text-emerald-600 border border-emerald-100 hover:bg-emerald-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
-                          Level {user.kycLevel || 2}
-                        </Badge>
-                      ) : user.kycStatus === "REJECTED" ? (
-                        <Badge className="bg-red-50 text-red-600 border border-red-100 hover:bg-red-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
-                          Rejected
-                        </Badge>
-                      ) : user.kycStatus === "PENDING" || (user.kycLevel && user.kycLevel > 1) ? (
-                        <Badge className="bg-amber-50 text-amber-600 border border-amber-100 hover:bg-amber-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
-                          Pending
-                        </Badge>
-                      ) : (
-                        <Badge className="bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
-                          Level 1
-                        </Badge>
+                      {(() => {
+                        const rawStatus = String(user.kycStatus || "").toUpperCase();
+                        const lvl = Number(user.kycLevel ?? 0);
+                        if (rawStatus === "VERIFIED" || user.kycVerified === true) {
+                          return (
+                            <Badge className="bg-emerald-50 text-emerald-600 border border-emerald-100 hover:bg-emerald-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
+                              Level {lvl > 0 ? lvl : 1}
+                            </Badge>
+                          );
+                        }
+                        if (rawStatus === "REJECTED") {
+                          return (
+                            <Badge className="bg-red-50 text-red-600 border border-red-100 hover:bg-red-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
+                              Rejected
+                            </Badge>
+                          );
+                        }
+                        if (rawStatus === "PENDING") {
+                          return (
+                            <Badge className="bg-amber-50 text-amber-600 border border-amber-100 hover:bg-amber-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
+                              Pending{lvl > 0 ? ` (L${lvl})` : ""}
+                            </Badge>
+                          );
+                        }
+                        return (
+                          <Badge className="bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 px-2 py-0.5 rounded-lg text-[9px] font-bold">
+                            {lvl > 0 ? `Level ${lvl}` : "Not Started"}
+                          </Badge>
+                        );
+                      })()}
+                      {(user.tier1Status || user.tier2Status || user.tier3Status) && (
+                        <span className="flex items-center gap-1">
+                          {[
+                            { label: "T1", st: user.tier1Status },
+                            { label: "T2", st: user.tier2Status },
+                            { label: "T3", st: user.tier3Status },
+                          ].map(({ label, st }) => {
+                            const s = String(st || "NOT_STARTED").toUpperCase();
+                            const dot =
+                              s === "VERIFIED"
+                                ? "bg-emerald-500"
+                                : s === "PENDING"
+                                ? "bg-amber-400"
+                                : s === "REJECTED"
+                                ? "bg-red-500"
+                                : "bg-slate-300";
+                            return (
+                              <span
+                                key={label}
+                                title={`${label}: ${s}`}
+                                className={`w-1.5 h-1.5 rounded-full ${dot}`}
+                              />
+                            );
+                          })}
+                        </span>
                       )}
                     </span>
                   </td>
@@ -982,19 +1021,36 @@ export default function UsersPage() {
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate/50 block">KYC</span>
                   <span onClick={() => router.push(`/dashboard/users/${user.id}/credentials`)} className="cursor-pointer">
-                    {user.kycStatus === "VERIFIED" || user.kycStatus === "verified" || user.kycVerified ? (
-                      <Badge className="bg-emerald-50 text-emerald-600 border border-emerald-100 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
-                        Level {user.kycLevel || 2}
-                      </Badge>
-                    ) : user.kycStatus === "REJECTED" ? (
-                      <Badge className="bg-red-50 text-red-600 border border-red-100 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
-                        Rejected
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-amber-50 text-amber-600 border border-amber-100 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
-                        Pending
-                      </Badge>
-                    )}
+                    {(() => {
+                      const rawStatus = String(user.kycStatus || "").toUpperCase();
+                      const lvl = Number(user.kycLevel ?? 0);
+                      if (rawStatus === "VERIFIED" || user.kycVerified === true) {
+                        return (
+                          <Badge className="bg-emerald-50 text-emerald-600 border border-emerald-100 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
+                            Level {lvl > 0 ? lvl : 1}
+                          </Badge>
+                        );
+                      }
+                      if (rawStatus === "REJECTED") {
+                        return (
+                          <Badge className="bg-red-50 text-red-600 border border-red-100 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
+                            Rejected
+                          </Badge>
+                        );
+                      }
+                      if (rawStatus === "PENDING") {
+                        return (
+                          <Badge className="bg-amber-50 text-amber-600 border border-amber-100 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
+                            Pending{lvl > 0 ? ` (L${lvl})` : ""}
+                          </Badge>
+                        );
+                      }
+                      return (
+                        <Badge className="bg-slate-50 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-lg text-[9px] font-bold mt-0.5">
+                          {lvl > 0 ? `Level ${lvl}` : "Not Started"}
+                        </Badge>
+                      );
+                    })()}
                   </span>
                 </div>
                 <div>

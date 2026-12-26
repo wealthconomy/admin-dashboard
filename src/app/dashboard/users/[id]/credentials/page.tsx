@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, use } from "react";
+import { useState, useMemo } from "react";
 import { useRouter, useParams } from "next/navigation";
+import { useSelector } from "react-redux";
 import {
   ChevronLeft,
   CheckCircle2,
@@ -15,1150 +16,1164 @@ import {
   Calendar,
   MapPin,
   ShieldCheck,
+  ShieldAlert,
   Image as ImageIcon,
   Loader2,
   FileText,
   ExternalLink,
   Camera,
-  Globe,
   Users,
-  Sparkles,
+  Copy,
+  Check,
+  RotateCw,
+  Phone,
+  IdCard,
+  Home,
 } from "lucide-react";
+import { format } from "date-fns";
+import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
 import {
   useGetUserDetailsQuery,
-  useGetUserCredentialsQuery,
+  useGetUserKycDetailQuery,
   useReviewKycDocumentsMutation,
   useUpdateOverallKycStatusMutation,
-  useUpdateKycLevelMutation,
 } from "@/lib/redux/features/usersApi";
-import { format } from "date-fns";
+import { useGetMeQuery } from "@/lib/redux/features/authApi";
+import { hasPermission } from "@/lib/permissions";
+import {
+  getDocBadgeConfig,
+  getTierBadgeConfig,
+  normalizeDocStatus,
+  normalizeTierStatus,
+  resolveBackendIdDocType,
+  unwrapKycDetail,
+} from "@/components/dashboard/kyc/kycUtils";
 
-export default function CredentialsVerificationPage({
-  params,
+type RejectTarget =
+  | "ID"
+  | "FACE"
+  | "BVN"
+  | "UTILITY"
+  | "TIER_1"
+  | "TIER_2"
+  | "TIER_3"
+  | null;
+
+const PRESET_REASONS: Record<Exclude<RejectTarget, null>, string[]> = {
+  ID: [
+    "Document is blurry or illegible",
+    "Name on ID does not match account name",
+    "Document has expired",
+    "ID number does not match the document",
+    "Incorrect document type uploaded",
+  ],
+  FACE: [
+    "Selfie is blurry or poorly lit",
+    "Selfie does not match ID photo",
+    "Face is partially covered",
+  ],
+  BVN: [
+    "BVN could not be verified",
+    "Name does not match BVN record",
+    "Date of birth does not match BVN record",
+    "Next of Kin details are incomplete",
+  ],
+  UTILITY: [
+    "Document is blurry or illegible",
+    "Address not clearly visible",
+    "Document is older than 3 months",
+    "Name or address does not match profile",
+  ],
+  TIER_1: [
+    "ID or selfie is blurry or illegible",
+    "Selfie does not match ID photo",
+    "Name on ID does not match profile",
+    "ID document has expired",
+  ],
+  TIER_2: [
+    "BVN details do not match profile",
+    "Date of birth mismatch with BVN",
+    "Next of Kin details are incomplete",
+  ],
+  TIER_3: [
+    "Address not clearly visible",
+    "Document is older than 3 months",
+    "Name or address does not match profile",
+  ],
+};
+
+function TierStatusBadge({ status }: { status?: string | null }) {
+  const cfg = getTierBadgeConfig(status);
+  return (
+    <Badge
+      className={`${cfg.className} border px-2.5 py-0.5 rounded-full gap-1.5 font-bold text-[10px] shadow-none inline-flex items-center whitespace-nowrap`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${cfg.dotClass}`} />
+      {cfg.label}
+    </Badge>
+  );
+}
+
+function DocStatusBadge({
+  status,
+  hasSubmission,
 }: {
-  params?: Promise<{ id: string }>;
+  status?: string | null;
+  hasSubmission: boolean;
 }) {
+  const cfg = getDocBadgeConfig(status, hasSubmission);
+  return (
+    <Badge
+      className={`${cfg.className} border px-2 py-0.5 rounded-lg gap-1 font-bold text-[10px] shadow-none inline-flex items-center whitespace-nowrap`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${cfg.dotClass}`} />
+      {cfg.label}
+    </Badge>
+  );
+}
+
+function safeFormatDate(raw?: string | null): string {
+  if (!raw) return "Not provided yet";
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return "Not provided yet";
+  return format(d, "MMM dd, yyyy");
+}
+
+function isWebUrl(url?: string | null): boolean {
+  return Boolean(url && (url.startsWith("http://") || url.startsWith("https://")));
+}
+
+function isPdfUrl(url?: string | null): boolean {
+  return Boolean(url && url.toLowerCase().includes(".pdf"));
+}
+
+export default function CredentialsVerificationPage() {
   const router = useRouter();
   const routeParams = useParams();
   const resolvedId = (routeParams?.id as string) || "";
 
-  // Fetch both user details and dedicated credentials endpoint
-  const { data: userDataResponse, isLoading: isUserLoading, refetch: refetchUser } = useGetUserDetailsQuery(resolvedId);
-  const { data: credsDataResponse, isLoading: isCredsLoading, refetch: refetchCreds } = useGetUserCredentialsQuery(resolvedId);
+  const { data: meData } = useGetMeQuery(undefined);
+  const authUser = useSelector((state: any) => state.auth?.user);
+  const currentAdmin = meData?.data || authUser;
 
-  const user = userDataResponse?.data?.data || userDataResponse?.data || userDataResponse;
-  const credsData = credsDataResponse?.data?.data || credsDataResponse?.data || credsDataResponse;
+  const canReadKyc =
+    hasPermission("kyc:read", currentAdmin) ||
+    hasPermission("users:view", currentAdmin);
+  const canEditKyc =
+    hasPermission("kyc:edit", currentAdmin) ||
+    hasPermission("users:edit", currentAdmin);
 
-  // Unified KYC data object combining all possible backend shapes
-  const kycProfile = {
-    ...(user?.kycProfile || {}),
-    ...(user?.kycData || {}),
-    ...(credsData?.kycProfile || {}),
-    ...(credsData?.kycData || {}),
-    ...(typeof credsData === "object" && !Array.isArray(credsData) ? credsData : {}),
-  };
+  const {
+    data: userDataResponse,
+    isLoading: isUserLoading,
+    refetch: refetchUser,
+  } = useGetUserDetailsQuery(resolvedId, {
+    skip: !resolvedId || !canReadKyc,
+    refetchOnMountOrArgChange: true,
+  });
 
-  // Specific Government ID type submitted (International Passport, Driver's License, NIN)
-  const resolvedIdType = kycProfile.idType || credsData?.idType || user?.idType || "National ID";
+  const {
+    data: kycDetailResponse,
+    isLoading: isKycLoading,
+    isFetching: isKycFetching,
+    refetch: refetchKyc,
+  } = useGetUserKycDetailQuery(resolvedId, {
+    skip: !resolvedId || !canReadKyc,
+    refetchOnMountOrArgChange: true,
+  });
 
-  const [reviewKycDocuments, { isLoading: isReviewing }] = useReviewKycDocumentsMutation();
-  const [updateOverallKycStatus, { isLoading: isUpdatingOverall }] = useUpdateOverallKycStatusMutation();
-  const [updateKycLevel] = useUpdateKycLevelMutation();
+  const [reviewKycDocuments, { isLoading: isReviewingDocs }] =
+    useReviewKycDocumentsMutation();
+  const [updateOverallKycStatus, { isLoading: isUpdatingTier }] =
+    useUpdateOverallKycStatusMutation();
 
-  // Document statuses
-  const [idStatus, setIdStatus] = useState<string>("Pending");
-  const [idReason, setIdReason] = useState<string>("");
+  const [activeLightboxImage, setActiveLightboxImage] = useState<string | null>(
+    null
+  );
+  const [rejectTarget, setRejectTarget] = useState<RejectTarget>(null);
+  const [rejectionInput, setRejectionInput] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  const [faceStatus, setFaceStatus] = useState<string>("Pending");
-  const [faceReason, setFaceReason] = useState<string>("");
+  const user =
+    userDataResponse?.data?.data ||
+    userDataResponse?.data ||
+    userDataResponse ||
+    {};
 
-  const [utilityStatus, setUtilityStatus] = useState<string>("Not Uploaded");
-  const [utilityReason, setUtilityReason] = useState<string>("");
+  const { profile, status: kycStatusObj } = useMemo(
+    () => unwrapKycDetail(kycDetailResponse),
+    [kycDetailResponse]
+  );
 
-  // Document URLs - checking both Swagger official names and legacy alternatives
+  const resolvedIdType = profile.idType || user?.idType || "Government ID";
+  const idNumber = profile.idNumber || user?.nin || "";
   const idImageUrl =
-    kycProfile.idImageUrl ||
-    kycProfile.idImage ||
-    credsData?.idImageUrl ||
+    profile.idImageUrl ||
+    profile.idImage ||
+    profile.passportUrl ||
     user?.idImageUrl ||
     null;
-
-  const selfieUrl =
-    kycProfile.faceImageUrl ||
-    kycProfile.selfieUrl ||
-    credsData?.faceImageUrl ||
-    credsData?.selfieUrl ||
+  const faceImageUrl =
+    profile.faceImageUrl ||
+    profile.selfieUrl ||
     user?.faceImageUrl ||
     user?.selfieUrl ||
     null;
-
   const addressDocUrl =
-    kycProfile.addressDocUrl ||
-    kycProfile.proofOfAddressUrl ||
-    credsData?.addressDocUrl ||
+    profile.addressDocUrl ||
+    profile.proofOfAddressUrl ||
     user?.addressDocUrl ||
     null;
 
-  const passportUrl =
-    kycProfile.passportUrl ||
-    credsData?.passportUrl ||
-    user?.passportUrl ||
-    null;
+  const bvn = profile.bvn || user?.bvn || "";
+  const dateOfBirth =
+    profile.dateOfBirth || profile.user?.dateOfBirth || user?.dob || null;
+  const nextOfKinName =
+    profile.nextOfKinName ||
+    profile.nextOfKin?.fullName ||
+    profile.nextOfKin?.name ||
+    profile.user?.nextOfKinName ||
+    user?.nextOfKinName ||
+    "";
+  const nextOfKinRel =
+    profile.nextOfKinRelationship ||
+    profile.nextOfKin?.relationship ||
+    profile.user?.nextOfKinRelationship ||
+    user?.nextOfKinRelationship ||
+    "";
+  const nextOfKinPhone =
+    profile.nextOfKinPhone ||
+    profile.nextOfKin?.phone ||
+    profile.user?.nextOfKinPhone ||
+    user?.nextOfKinPhone ||
+    "";
 
-  // Provider automated verification metrics from Swagger
-  const bvnProviderVerified = kycProfile.bvnProviderVerified ?? credsData?.bvnProviderVerified;
-  const ninProviderVerified = kycProfile.ninProviderVerified ?? credsData?.ninProviderVerified;
-  const idProviderVerified = kycProfile.idProviderVerified ?? credsData?.idProviderVerified;
-  const faceProviderVerified = kycProfile.faceProviderVerified ?? credsData?.faceProviderVerified;
+  const address =
+    profile.address || profile.user?.address || user?.address || "";
+  const city = profile.city || profile.user?.city || user?.city || "";
+  const stateVal = profile.state || profile.user?.state || user?.state || "";
+  const country =
+    profile.country || profile.user?.country || user?.country || "";
+  const utilityProvider = profile.utilityProvider || "Utility Bill";
 
-  // Sync statuses from backend response
-  useEffect(() => {
-    if (kycProfile) {
-      // 1. Government ID Status
-      const rawIdStatus =
-        kycProfile.idStatus ||
-        (resolvedIdType.toLowerCase().includes("passport") ? kycProfile.passportStatus : kycProfile.ninStatus) ||
-        kycProfile.passportStatus ||
-        kycProfile.ninStatus;
+  const tier1Status = normalizeTierStatus(
+    kycStatusObj.tier1Status ?? profile.tier1Status
+  );
+  const tier2Status = normalizeTierStatus(
+    kycStatusObj.tier2Status ?? profile.tier2Status
+  );
+  const tier3Status = normalizeTierStatus(
+    kycStatusObj.tier3Status ?? profile.tier3Status
+  );
 
-      const hasId = Boolean(idImageUrl || passportUrl || kycProfile.idNumber || user?.nin);
-      const isIdApproved =
-        rawIdStatus === "Approved" ||
-        (hasId && (Number(user?.kycLevel) >= 2 || user?.kycStatus === "VERIFIED") && rawIdStatus !== "Rejected");
+  const currentLevel =
+    kycStatusObj.currentLevel ?? profile.kycLevel ?? user?.kycLevel ?? 0;
 
-      setIdStatus(
-        isIdApproved
-          ? "Approved"
-          : hasId
-          ? (rawIdStatus || "Pending")
-          : "Not Uploaded"
-      );
-      setIdReason(
-        rawIdStatus === "Rejected"
-          ? (kycProfile.idRejectionReason || kycProfile.passportRejectionReason || kycProfile.ninRejectionReason || "")
-          : ""
-      );
+  const overallStatus = normalizeTierStatus(
+    kycStatusObj.status ?? profile.kycStatus ?? user?.kycStatus
+  );
 
-      // 2. Face Selfie Status
-      const rawFaceStatus = kycProfile.faceStatus || (kycProfile.faceVerified ? "Approved" : undefined);
-      const hasFace = Boolean(selfieUrl || kycProfile.faceVerified);
-      const isFaceApproved =
-        rawFaceStatus === "Approved" ||
-        (hasFace && (Number(user?.kycLevel) >= 2 || user?.kycStatus === "VERIFIED") && rawFaceStatus !== "Rejected");
+  const hasIdSubmission = Boolean(idImageUrl || idNumber);
+  const hasFaceSubmission = Boolean(faceImageUrl || profile.faceVerified);
+  const hasBvnSubmission = Boolean(bvn);
+  const hasUtilitySubmission = Boolean(addressDocUrl);
 
-      setFaceStatus(
-        isFaceApproved
-          ? "Approved"
-          : hasFace
-          ? (rawFaceStatus || "Pending")
-          : "Not Uploaded"
-      );
-      setFaceReason(
-        rawFaceStatus === "Rejected"
-          ? (kycProfile.faceRejectionReason || "")
-          : ""
-      );
+  const idDocStatus = normalizeDocStatus(
+    profile.idStatus ?? profile.passportStatus ?? profile.ninStatus,
+    hasIdSubmission
+  );
+  const faceDocStatus = normalizeDocStatus(
+    profile.faceStatus ?? (profile.faceVerified ? "Approved" : undefined),
+    hasFaceSubmission
+  );
+  const bvnDocStatus = normalizeDocStatus(
+    profile.bvnStatus ??
+      (profile.bvnProviderVerified
+        ? "Approved"
+        : tier2Status === "VERIFIED"
+        ? "Approved"
+        : tier2Status === "REJECTED"
+        ? "Rejected"
+        : undefined),
+    hasBvnSubmission
+  );
+  const utilityDocStatus = normalizeDocStatus(
+    profile.utilityStatus,
+    hasUtilitySubmission
+  );
 
-      // 3. Proof of Address Status (Level 3)
-      // Must only be Approved if explicitly approved or if an address document exists and user is verified at Level 3
-      const hasAddress = Boolean(addressDocUrl);
-      const isUtilityApproved =
-        kycProfile.utilityStatus === "Approved" ||
-        (hasAddress && Number(user?.kycLevel) >= 3 && kycProfile.utilityStatus !== "Rejected");
+  const idRejectionReason =
+    profile.idRejectionReason ||
+    profile.passportRejectionReason ||
+    profile.ninRejectionReason ||
+    "";
+  const faceRejectionReason = profile.faceRejectionReason || "";
+  const bvnRejectionReason = profile.bvnRejectionReason || "";
+  const utilityRejectionReason = profile.utilityRejectionReason || "";
 
-      setUtilityStatus(
-        isUtilityApproved
-          ? "Approved"
-          : hasAddress
-          ? (kycProfile.utilityStatus || "Pending")
-          : "Not Uploaded"
-      );
-      setUtilityReason(
-        kycProfile.utilityStatus === "Rejected"
-          ? (kycProfile.utilityRejectionReason || "")
-          : ""
-      );
-    }
-  }, [kycProfile, idImageUrl, selfieUrl, addressDocUrl, passportUrl, user?.kycLevel, user?.kycStatus, resolvedIdType]);
+  const isBusy = isReviewingDocs || isUpdatingTier || busyAction !== null;
 
-  // Log user and credentials data to console for direct comparison with App responses
-  useEffect(() => {
-    if (userDataResponse || credsDataResponse) {
-      console.log("\n================ [ADMIN: USER DETAILS & KYC CREDENTIALS RESPONSE] ================");
-      console.log("Resolved User ID:", resolvedId);
-      console.log("1. User Data (GET /admin/users/" + resolvedId + "):", {
-        id: user?.id,
-        name: `${user?.firstName || ""} ${user?.lastName || ""}`,
-        email: user?.email,
-        kycLevel: user?.kycLevel,
-        kycStatus: user?.kycStatus,
-        kycVerified: user?.kycVerified,
-        rawUserData: user,
-      });
-      console.log("2. KYC Credentials Data (GET /admin/kyc/users/" + resolvedId + "/credentials):", credsData);
-      console.log("3. Synthesized kycProfile in Admin UI:", kycProfile);
-      console.log("4. Resolved Image URLs:", {
-        idImageUrl,
-        selfieUrl,
-        addressDocUrl,
-        passportUrl,
-      });
-      console.log("==================================================================================\n");
-    }
-  }, [userDataResponse, credsDataResponse, resolvedId, idImageUrl, selfieUrl, addressDocUrl, passportUrl]);
-
-  // Modal controls
-  const [activeLightboxImage, setActiveLightboxImage] = useState<string | null>(null);
-  const [rejectingDoc, setRejectingDoc] = useState<"ID" | "NIN" | "FACE" | "UTILITY" | "PASSPORT" | "OVERALL" | null>(null);
-  const [rejectionInput, setRejectionInput] = useState<string>("");
-
-  const isWebUrl = (url: string | null) => Boolean(url && (url.startsWith("http://") || url.startsWith("https://")));
-  const isPdfUrl = (url: string | null) => Boolean(url && url.toLowerCase().includes(".pdf"));
-
-  const isIdImageWeb = isWebUrl(idImageUrl);
-  const isAddressDocWeb = isWebUrl(addressDocUrl);
-  const isPassportWeb = isWebUrl(passportUrl);
-  const isSelfieWeb = isWebUrl(selfieUrl);
-
-  // Next of kin data
-  const nextOfKinName = kycProfile.nextOfKinName || kycProfile.nextOfKin?.fullName || user?.nextOfKinName || "";
-  const nextOfKinRel = kycProfile.nextOfKinRelationship || kycProfile.nextOfKin?.relationship || user?.nextOfKinRelationship || "";
-  const nextOfKinPhone = kycProfile.nextOfKinPhone || kycProfile.nextOfKin?.phone || user?.nextOfKinPhone || "";
-
-  const presetReasons = [
-    "Document is blurry or illegible",
-    "Name on document does not match account name",
-    "Document has expired",
-    "Address on document does not match registered address",
-    "Face selfie does not match ID photograph",
-    "Incorrect document type uploaded",
-  ];
-
-  // Helper to resolve specific ID type string for review
-  const resolveBackendIdDocType = (typeStr: string) => {
-    const lower = (typeStr || "").toLowerCase();
-    if (lower.includes("passport")) return "PASSPORT";
-    if (lower.includes("driver") || lower.includes("license")) return "DRIVERS_LICENSE";
-    if (lower.includes("voter")) return "VOTERS_CARD";
-    return "NIN";
+  const refreshAll = async () => {
+    await Promise.all([refetchKyc(), refetchUser()]);
   };
 
-  // Review single document (POST /api/v1/admin/kyc/users/{id}/credentials/review)
-  const handleReview = async (type: "ID" | "NIN" | "FACE" | "UTILITY" | "PASSPORT", status: "Approved" | "Rejected", reason?: string) => {
+  const handleCopy = async (text: string, key: string) => {
+    if (!text) return;
     try {
-      const isIdType = type === "ID" || type === "NIN" || type === "PASSPORT";
-      const docTitle =
-        isIdType
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      toast.success("Copied");
+      setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      toast.error("Failed to copy");
+    }
+  };
+
+  const handleDocumentReview = async (
+    target: "ID" | "FACE" | "BVN" | "UTILITY",
+    nextStatus: "Approved" | "Rejected",
+    reason?: string
+  ) => {
+    if (!canEditKyc || isBusy) return;
+    setBusyAction(`doc:${target}:${nextStatus}`);
+
+    try {
+      const apiType =
+        target === "ID" ? resolveBackendIdDocType(resolvedIdType) : target;
+      const label =
+        target === "ID"
           ? resolvedIdType
-          : type === "FACE"
-          ? "Live Face Selfie"
-          : "Proof of Address (Level 3)";
+          : target === "FACE"
+          ? "Selfie"
+          : target === "BVN"
+          ? "BVN"
+          : "Proof of Address";
 
-      const effectiveDocType = isIdType ? resolveBackendIdDocType(resolvedIdType) : type;
-
+      const trimmedReason = reason?.trim();
       await reviewKycDocuments({
         id: resolvedId,
         documents: [
           {
-            type: effectiveDocType,
-            status,
-            reason: reason || (status === "Approved" ? `${docTitle} verified successfully` : `${docTitle} rejected`),
+            type: apiType,
+            status: nextStatus,
+            ...(trimmedReason ? { reason: trimmedReason } : {}),
           },
         ],
       }).unwrap();
 
-      if (isIdType) {
-        setIdStatus(status);
-        setIdReason(reason || "");
-      } else if (type === "FACE") {
-        setFaceStatus(status);
-        setFaceReason(reason || "");
-      } else if (type === "UTILITY") {
-        setUtilityStatus(status);
-        setUtilityReason(reason || "");
-      }
-
-      // Synchronize overall user account level and KYC status based on document changes
-      if (status === "Approved") {
-        if (type === "UTILITY") {
-          // Level 3 document approved -> upgrade user to Level 3 Verified
-          try {
-            await updateOverallKycStatus({
-              id: resolvedId,
-              status: "VERIFIED",
-              kycLevel: 3,
-              level: 3,
-              reason: "Level 3 Proof of Address approved",
-            }).unwrap();
-          } catch (e) {
-            console.warn("updateOverallKycStatus Level 3 error:", e);
-          }
-        } else if ((isIdType && faceStatus === "Approved") || (type === "FACE" && idStatus === "Approved")) {
-          // Both Level 2 credentials now approved -> upgrade user to Level 2 Verified
-          try {
-            await updateOverallKycStatus({
-              id: resolvedId,
-              status: "VERIFIED",
-              kycLevel: 2,
-              level: 2,
-              reason: "Level 2 credentials approved",
-            }).unwrap();
-          } catch (e) {
-            console.warn("updateOverallKycStatus Level 2 error:", e);
-          }
-        }
-      } else if (status === "Rejected") {
-        if (type === "UTILITY") {
-          // Level 3 rejected: demote user back to Level 2
-          try {
-            await updateOverallKycStatus({
-              id: resolvedId,
-              status: "VERIFIED",
-              kycLevel: 2,
-              level: 2,
-              reason: reason || "Proof of Address rejected",
-            }).unwrap();
-          } catch (e) {
-            console.warn("Demote to Level 2 error:", e);
-          }
-        } else {
-          // Level 2 credential rejected: set user status to REJECTED and demote kycLevel to 1
-          try {
-            await updateOverallKycStatus({
-              id: resolvedId,
-              status: "REJECTED",
-              kycLevel: 1,
-              level: 1,
-              reason: reason || `${docTitle} rejected`,
-            }).unwrap();
-          } catch (e) {
-            console.warn("updateOverallKycStatus rejection error:", e);
-          }
-        }
-      }
-
-      toast.success(`${docTitle} marked as ${status}`);
-      refetchUser();
-      refetchCreds();
+      toast.success(`${label} ${nextStatus.toLowerCase()}`);
+      await refreshAll();
     } catch (err: any) {
-      toast.error(err?.data?.message || `Failed to review ${type}`);
+      toast.error(err?.data?.message || `Failed to update ${target}`);
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  // Bulk review Level 2 credentials (both ID and Face Selfie)
-  const handleReviewLevel2 = async (status: "Approved" | "Rejected", reason?: string) => {
+  const handleTierAction = async (
+    tier: 1 | 2 | 3,
+    nextStatus: "VERIFIED" | "REJECTED",
+    reason?: string
+  ) => {
+    if (!canEditKyc || isBusy) return;
+    setBusyAction(`tier:${tier}:${nextStatus}`);
+
     try {
-      const effectiveIdType = resolveBackendIdDocType(resolvedIdType);
-
-      await reviewKycDocuments({
-        id: resolvedId,
-        documents: [
-          {
-            type: effectiveIdType,
-            status,
-            reason: reason || (status === "Approved" ? `${resolvedIdType} verified` : `${resolvedIdType} rejected`),
-          },
-          {
-            type: "FACE",
-            status,
-            reason: reason || (status === "Approved" ? "Face verified" : "Face rejected"),
-          },
-        ],
-      }).unwrap();
-
-      setIdStatus(status);
-      setFaceStatus(status);
-
-      // Synchronize overall user account level and KYC status
-      if (status === "Approved") {
-        try {
-          await updateOverallKycStatus({
-            id: resolvedId,
-            status: "VERIFIED",
-            kycLevel: 2,
-            level: 2,
-            reason: "Level 2 KYC approved by admin",
-          }).unwrap();
-        } catch (e) {
-          console.warn("updateOverallKycStatus Level 2 bulk error:", e);
-        }
-      } else {
-        try {
-          await updateOverallKycStatus({
-            id: resolvedId,
-            status: "REJECTED",
-            kycLevel: 1,
-            level: 1,
-            reason: reason || "Level 2 credentials rejected",
-          }).unwrap();
-        } catch (e) {
-          console.warn("updateOverallKycStatus rejection error:", e);
-        }
-      }
-
-
-      toast.success(
-        status === "Approved"
-          ? `Level 2 approved & user upgraded to Level 2 (Verified)`
-          : `Level 2 marked as ${status}`
-      );
-      refetchUser();
-      refetchCreds();
-    } catch (err: any) {
-      toast.error(err?.data?.message || "Failed to update Level 2 documents");
-    }
-  };
-
-  // Review Level 3 Proof of Address
-  const handleReviewLevel3 = async (status: "Approved" | "Rejected", reason?: string) => {
-    try {
-      await reviewKycDocuments({
-        id: resolvedId,
-        documents: [
-          {
-            type: "UTILITY",
-            status,
-            reason: reason || (status === "Approved" ? "Proof of Address verified successfully" : "Proof of Address rejected"),
-          },
-        ],
-      }).unwrap();
-
-      setUtilityStatus(status);
-      setUtilityReason(reason || "");
-
-      // Synchronize overall user account level and KYC status
-      if (status === "Approved") {
-        try {
-          await updateOverallKycStatus({
-            id: resolvedId,
-            status: "VERIFIED",
-            kycLevel: 3,
-            level: 3,
-            reason: "Level 3 Proof of Address approved by admin",
-          }).unwrap();
-        } catch (e) {
-          console.warn("updateOverallKycStatus Level 3 error:", e);
-        }
-      } else {
-        // Demote back to Level 2
-        try {
-          await updateOverallKycStatus({
-            id: resolvedId,
-            status: "VERIFIED",
-            kycLevel: 2,
-            level: 2,
-            reason: reason || "Proof of Address rejected",
-          }).unwrap();
-        } catch (e) {
-          console.warn("Demote to Level 2 error:", e);
-        }
-      }
-
-      toast.success(
-        status === "Approved"
-          ? `Level 3 approved & user upgraded to Level 3 (Verified)`
-          : `Level 3 Proof of Address marked as ${status}`
-      );
-      refetchUser();
-      refetchCreds();
-    } catch (err: any) {
-      toast.error(err?.data?.message || "Failed to update Level 3 Proof of Address");
-    }
-  };
-
-  const handleRejectSubmit = async () => {
-    if (!rejectionInput.trim()) {
-      toast.error("Please provide or select a rejection reason");
-      return;
-    }
-    if (!rejectingDoc) return;
-
-    if (rejectingDoc === "OVERALL") {
-      await handleOverallKyc("REJECTED", rejectionInput.trim());
-    } else {
-      await handleReview(rejectingDoc, "Rejected", rejectionInput.trim());
-    }
-
-    setRejectingDoc(null);
-    setRejectionInput("");
-  };
-
-  // Update Overall User KYC (PUT /api/v1/admin/kyc/users/{id})
-  const handleOverallKyc = async (status: "VERIFIED" | "REJECTED", reason?: string) => {
-    try {
+      const trimmedReason = reason?.trim();
       await updateOverallKycStatus({
         id: resolvedId,
-        status,
-        reason: reason || (status === "VERIFIED" ? "User KYC approved" : "User KYC rejected"),
+        tier,
+        status: nextStatus,
+        ...(trimmedReason ? { reason: trimmedReason } : {}),
       }).unwrap();
 
-      toast.success(`Overall user KYC updated to ${status}`);
-      refetchUser();
-      refetchCreds();
+      toast.success(
+        nextStatus === "VERIFIED"
+          ? `KYC ${tier} verified`
+          : `KYC ${tier} rejected`
+      );
+      await refreshAll();
     } catch (err: any) {
-      toast.error(err?.data?.message || "Failed to update overall KYC status");
+      toast.error(err?.data?.message || `Failed to update KYC ${tier}`);
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  if (isUserLoading && isCredsLoading) {
+  const handleConfirmReject = async () => {
+    if (!rejectTarget) return;
+    const trimmed = rejectionInput.trim();
+    if (!trimmed) {
+      toast.error("Enter a rejection reason");
+      return;
+    }
+
+    const target = rejectTarget;
+    setRejectTarget(null);
+    setRejectionInput("");
+
+    if (target === "TIER_1") {
+      await handleTierAction(1, "REJECTED", trimmed);
+    } else if (target === "TIER_2") {
+      await handleTierAction(2, "REJECTED", trimmed);
+    } else if (target === "TIER_3") {
+      await handleTierAction(3, "REJECTED", trimmed);
+    } else {
+      await handleDocumentReview(target, "Rejected", trimmed);
+    }
+  };
+
+  if (!canReadKyc) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[500px]">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <p className="mt-4 text-sm font-medium text-slate/50">Loading user KYC credentials...</p>
+      <div className="bg-white rounded-[24px] p-12 border border-border/50 shadow-sm max-w-lg mx-auto my-12 text-center space-y-4">
+        <div className="h-14 w-14 rounded-full bg-red-50 text-red-500 flex items-center justify-center mx-auto">
+          <ShieldAlert className="h-7 w-7" />
+        </div>
+        <h2 className="text-xl font-bold font-outfit text-dark">
+          Access Restricted
+        </h2>
+        <p className="text-xs font-medium text-slate/60">
+          You don&apos;t have permission to view KYC credentials.
+        </p>
       </div>
     );
   }
 
-  const renderStatusBadge = (status: string) => {
-    switch (status) {
-      case "Approved":
+  if (isUserLoading && isKycLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[450px]">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        <p className="mt-3 text-sm font-medium text-slate/50">Loading KYC...</p>
+      </div>
+    );
+  }
+
+  const displayName =
+    `${user?.firstName || profile.user?.firstName || ""} ${
+      user?.lastName || profile.user?.lastName || ""
+    }`.trim() ||
+    user?.name ||
+    profile.user?.name ||
+    "User";
+  const displayEmail = user?.email || profile.user?.email || "—";
+  const displayAvatar = user?.imageUrl || profile.user?.imageUrl || "";
+
+  const renderMediaBox = (
+    url: string | null,
+    label: string,
+    emptyText: string,
+    fallbackIcon: "camera" | "image" = "image"
+  ) => {
+    if (isWebUrl(url) && url) {
+      if (isPdfUrl(url)) {
         return (
-          <Badge className="bg-emerald-50 text-emerald-600 border border-emerald-100 px-3 py-1 rounded-xl text-[10px] font-bold gap-1.5 items-center">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            Approved
-          </Badge>
+          <div className="h-[165px] rounded-xl border border-border/40 bg-slate-50 flex flex-col items-center justify-center p-3 text-center gap-2">
+            <FileText className="h-7 w-7 text-primary" />
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Open PDF
+            </a>
+          </div>
         );
-      case "Rejected":
-        return (
-          <Badge className="bg-red-50 text-red-600 border border-red-100 px-3 py-1 rounded-xl text-[10px] font-bold gap-1.5 items-center">
-            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-            Rejected
-          </Badge>
-        );
-      case "Pending":
-        return (
-          <Badge className="bg-amber-50 text-amber-600 border border-amber-100 px-3 py-1 rounded-xl text-[10px] font-bold gap-1.5 items-center">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            Pending Review
-          </Badge>
-        );
-      default:
-        return (
-          <Badge className="bg-slate-100 text-slate-500 border border-slate-200 px-3 py-1 rounded-xl text-[10px] font-bold gap-1.5 items-center">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-            Not Uploaded
-          </Badge>
-        );
+      }
+      return (
+        <div
+          className="relative group h-[165px] rounded-xl border border-border/40 overflow-hidden bg-slate-50 flex items-center justify-center cursor-pointer"
+          onClick={() => setActiveLightboxImage(url)}
+        >
+          <img
+            src={url}
+            alt={label}
+            className="w-full h-full object-contain p-1.5"
+          />
+          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+            <div className="bg-white p-2 rounded-full shadow-md">
+              <ZoomIn className="h-4 w-4 text-dark" />
+            </div>
+          </div>
+        </div>
+      );
     }
+
+    if (url) {
+      return (
+        <div className="h-[165px] rounded-xl border border-amber-200 bg-amber-50/50 flex flex-col items-center justify-center p-3 text-center gap-1">
+          <AlertTriangle className="h-5 w-5 text-amber-500" />
+          <p className="text-[10px] font-bold text-dark">Invalid File URL</p>
+          <span className="text-[9px] font-mono text-slate/50 truncate max-w-[180px]">
+            {url}
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div className="h-[165px] rounded-xl border border-dashed border-border/60 bg-surface/30 flex flex-col items-center justify-center p-3 text-center gap-1.5">
+        {fallbackIcon === "camera" ? (
+          <Camera className="h-5 w-5 text-slate/30" />
+        ) : (
+          <ImageIcon className="h-5 w-5 text-slate/30" />
+        )}
+        <p className="text-[11px] font-medium text-slate/50">{emptyText}</p>
+      </div>
+    );
   };
 
-  const allReviewedDocsApproved =
-    idStatus === "Approved" &&
-    (faceStatus === "Approved" || faceStatus === "Not Uploaded") &&
-    (utilityStatus === "Approved" || utilityStatus === "Not Uploaded");
-
-  const hasAnyApproved =
-    idStatus === "Approved" ||
-    utilityStatus === "Approved" ||
-    faceStatus === "Approved";
-
-  const isAnyRejected =
-    idStatus === "Rejected" ||
-    faceStatus === "Rejected" ||
-    utilityStatus === "Rejected" ||
-    user?.kycStatus === "REJECTED";
-
-  const isOverallVerified =
-    user?.kycStatus === "VERIFIED" ||
-    user?.kycStatus === "verified" ||
-    user?.kycVerified === true ||
-    (allReviewedDocsApproved && hasAnyApproved && !isAnyRejected) ||
-    (Number(user?.kycLevel) >= 2 && !isAnyRejected && user?.kycStatus !== "REJECTED");
-
-  const isLevel2BothApproved = idStatus === "Approved" && faceStatus === "Approved";
+  const canApproveTier1 = hasIdSubmission && hasFaceSubmission;
+  const canApproveTier2 = hasBvnSubmission;
+  const canApproveTier3 = hasUtilitySubmission;
 
   return (
-    <div className="bg-white rounded-[20px] p-6 md:p-10 border border-border/50 shadow-sm w-full max-w-[1240px] min-h-[900px] mx-auto flex flex-col space-y-8 animate-in fade-in duration-500">
-      {/* Navigation & User Header */}
-      <div className="flex flex-col space-y-6">
+    <div className="bg-white rounded-[20px] p-6 md:p-8 border border-border/50 shadow-sm w-full max-w-[1260px] mx-auto flex flex-col space-y-6 animate-in fade-in duration-300">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
+          type="button"
           onClick={() => router.push(`/dashboard/users/${resolvedId}`)}
-          className="flex items-center gap-2 text-slate/60 hover:text-primary transition-all font-medium text-sm group self-start cursor-pointer"
+          className="flex items-center gap-1.5 text-slate/60 hover:text-primary transition-colors font-medium text-sm cursor-pointer"
         >
-          <div className="p-1.5 rounded-lg group-hover:bg-primary/5 transition-all">
-            <ChevronLeft className="h-5 w-5" />
-          </div>
-          Back to User Profile
+          <ChevronLeft className="h-4 w-4" />
+          Back to Profile
         </button>
 
-        <div className="flex flex-col md:flex-row md:items-center justify-between w-full bg-surface/30 border border-border/30 rounded-[20px] p-6 gap-6">
-          <div className="flex items-center gap-5">
-            <Avatar className="h-16 w-16 border-2 border-white shadow-md">
-              <AvatarImage src={user?.imageUrl || ""} />
-              <AvatarFallback className="bg-primary/5 text-primary text-xl font-bold uppercase">
-                {user?.firstName?.[0] || user?.name?.[0] || "U"}
-              </AvatarFallback>
-            </Avatar>
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-3 flex-wrap">
-                <h1 className="text-xl font-bold font-outfit text-dark leading-none">
-                  {`${user?.firstName || ""} ${user?.lastName || ""}`.trim() || user?.name || "User"}
-                </h1>
-                <Badge
-                  className={`${
-                    isOverallVerified
-                      ? "bg-emerald-50 text-emerald-600 border-emerald-100"
-                      : isAnyRejected
-                      ? "bg-red-50 text-red-600 border-red-100"
-                      : "bg-blue-50 text-blue-600 border-blue-100"
-                  } border shadow-none px-3 py-1 rounded-full text-[10px] font-bold`}
-                >
-                  KYC {isOverallVerified ? "VERIFIED" : isAnyRejected ? "REJECTED" : (user?.kycStatus || "PENDING")} (Level {user?.kycLevel ?? (isOverallVerified ? 3 : 1)})
-                </Badge>
-              </div>
-              <p className="text-slate/60 text-xs font-semibold">
-                User ID: <span className="text-dark font-bold">{resolvedId}</span> • {user?.email || "No Email"}
-              </p>
-            </div>
-          </div>
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={refreshAll}
+          disabled={isKycFetching}
+          className="h-9 px-3.5 rounded-xl border-border/50 text-xs font-bold text-slate hover:bg-surface gap-1.5 cursor-pointer"
+        >
+          <RotateCw
+            className={`h-3.5 w-3.5 text-[#155D5F] ${
+              isKycFetching ? "animate-spin" : ""
+            }`}
+          />
+          Refresh
+        </Button>
       </div>
-      {/* KYC Documents Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full items-stretch">
-        {/* CARD 1: Live Face Selfie (Level 2 Biometrics) */}
-        <div className="border border-border/50 rounded-2xl overflow-hidden shadow-sm bg-white flex flex-col h-full w-full min-w-0">
-          <div className="p-5 border-b border-border/30 bg-surface/30 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <h3 className="font-bold text-sm text-dark font-outfit">Live Face Selfie</h3>
-              <p className="text-[11px] font-medium text-slate/40">Biometric Verification (Level 2)</p>
+
+      {/* User Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-surface/30 border border-border/40 rounded-2xl p-5">
+        <div className="flex items-center gap-4 min-w-0">
+          <Avatar className="h-14 w-14 border-2 border-white shadow-sm shrink-0">
+            <AvatarImage src={displayAvatar} />
+            <AvatarFallback className="bg-primary/5 text-primary text-lg font-bold uppercase">
+              {displayName.charAt(0) || "U"}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-lg font-bold font-outfit text-dark leading-none">
+                {displayName}
+              </h1>
+              <Badge className="bg-[#155D5F]/10 text-[#155D5F] border border-[#155D5F]/20 shadow-none px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                Level {currentLevel}
+              </Badge>
+              <TierStatusBadge status={overallStatus} />
             </div>
-            {renderStatusBadge(faceStatus)}
-          </div>
-
-          <div className="p-5 flex-1 space-y-4">
-            {/* Automated Gateway Badges (AI match removed per request) */}
-            {(bvnProviderVerified || faceProviderVerified) && (
-              <div className="flex flex-wrap items-center gap-1.5 p-2 bg-[#F2FFFF] border border-[#CCFBF1] rounded-xl">
-                {bvnProviderVerified && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
-                    <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                    BVN Verified
-                  </span>
-                )}
-                {faceProviderVerified && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
-                    <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                    Face Verified
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Extracted Fields */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="col-span-2 p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <User className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Full Name</span>
-                </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {`${user?.firstName || ""} ${user?.lastName || ""}`.trim() || "Not Provided"}
-                </p>
-              </div>
-
-              <div className="p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <ShieldCheck className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">BVN</span>
-                </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {kycProfile.bvn || user?.bvn || "Not Provided"}
-                </p>
-              </div>
-
-              <div className="p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <Calendar className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Date of Birth</span>
-                </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {kycProfile.dateOfBirth
-                    ? format(new Date(kycProfile.dateOfBirth), "MMM dd, yyyy")
-                    : user?.dob
-                    ? format(new Date(user.dob), "MMM dd, yyyy")
-                    : "Not Provided"}
-                </p>
-              </div>
-            </div>
-
-            {/* Face Selfie Image */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold text-slate/50 uppercase tracking-wider">Submitted Face Selfie</span>
-                <span className="text-[9px] font-semibold text-slate/40">{faceStatus}</span>
-              </div>
-              {isSelfieWeb ? (
-                <div
-                  className="relative group h-[180px] rounded-xl border border-border/40 overflow-hidden bg-slate-50 flex items-center justify-center cursor-pointer shadow-inner"
-                  onClick={() => setActiveLightboxImage(selfieUrl)}
-                >
-                  <img src={selfieUrl!} alt="Face Selfie" className="w-full h-full object-contain p-1.5" />
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="bg-white p-2.5 rounded-full shadow-md">
-                      <ZoomIn className="h-5 w-5 text-dark" />
-                    </div>
-                  </div>
-                </div>
-              ) : selfieUrl ? (
-                <div className="h-[180px] rounded-xl border border-amber-200 bg-amber-50/50 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                  <AlertTriangle className="h-5 w-5 text-amber-500" />
-                  <p className="text-[10px] font-bold text-dark">Mobile URI</p>
-                  <span className="text-[8px] font-mono text-slate/40 truncate max-w-[140px]">{selfieUrl}</span>
-                </div>
-              ) : (
-                <div className="h-[180px] rounded-xl border-2 border-dashed border-border/60 bg-surface/30 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                  <Camera className="h-6 w-6 text-slate/30" />
-                  <p className="text-[10px] font-semibold text-slate/50">No face selfie captured</p>
-                </div>
-              )}
-            </div>
-
-            {faceStatus === "Rejected" && faceReason && (
-              <div className="bg-red-50 border border-red-100 rounded-xl p-3 flex gap-2 text-red-700 text-xs">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
-                <div>
-                  <p className="font-bold">Face Rejection Reason:</p>
-                  <p className="italic">{faceReason}</p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="p-4 border-t border-border/30 bg-surface/10 flex items-center gap-2">
-            {faceStatus === "Not Uploaded" ? (
-              <Button disabled variant="outline" className="w-full h-10 rounded-xl text-xs font-bold text-slate/40 border-border/40 cursor-not-allowed">
-                Awaiting Face Selfie
-              </Button>
-            ) : faceStatus === "Approved" ? (
-              <div className="flex items-center justify-between w-full gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-100 truncate">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" /> Face Approved
-                </span>
-                <Button
-                  onClick={() => setRejectingDoc("FACE")}
-                  disabled={isReviewing}
-                  variant="outline"
-                  className="h-9 px-3 rounded-xl border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
-                >
-                  Revoke Face
-                </Button>
-              </div>
-            ) : faceStatus === "Rejected" ? (
-              <div className="flex items-center justify-between w-full gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-red-600 bg-red-50 px-2.5 py-1.5 rounded-xl border border-red-100 truncate">
-                  <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" /> Rejected
-                </span>
-                <Button
-                  onClick={() => handleReview("FACE", "Approved")}
-                  disabled={isReviewing}
-                  className="h-9 px-3 rounded-xl bg-[#155D5F] hover:bg-[#0F4A4C] text-white text-xs font-bold cursor-pointer"
-                >
-                  Re-Approve Face
-                </Button>
-              </div>
-            ) : (
-              <>
-                <Button
-                  onClick={() => setRejectingDoc("FACE")}
-                  disabled={isReviewing}
-                  variant="outline"
-                  className="flex-1 h-10 rounded-xl border-red-200 text-red-600 hover:bg-red-50 font-bold text-xs gap-1 cursor-pointer"
-                >
-                  <XCircle className="h-3.5 w-3.5" />
-                  Reject
-                </Button>
-                <Button
-                  onClick={() => handleReview("FACE", "Approved")}
-                  disabled={isReviewing}
-                  className="flex-1 h-10 rounded-xl bg-[#155D5F] hover:bg-[#0F4A4C] text-white font-bold text-xs gap-1 shadow-sm cursor-pointer"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Approve Face
-                </Button>
-              </>
-            )}
+            <p className="text-slate/60 text-xs font-medium truncate">
+              {displayEmail} • {resolvedId}
+            </p>
           </div>
         </div>
 
-        {/* CARD 2: Government Valid ID Card (Level 2) */}
-        <div className="border border-border/50 rounded-2xl overflow-hidden shadow-sm bg-white flex flex-col h-full w-full min-w-0">
-          <div className="p-5 border-b border-border/30 bg-surface/30 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <h3 className="font-bold text-sm text-dark font-outfit">
-                {resolvedIdType}
-              </h3>
-              <p className="text-[11px] font-medium text-slate/40">Proof of Identification (Level 2)</p>
+        {!canEditKyc && (
+          <Badge className="bg-amber-50 text-amber-700 border border-amber-200 shadow-none px-3 py-1 rounded-full text-[11px] font-bold self-start sm:self-auto">
+            Read-only
+          </Badge>
+        )}
+      </div>
+
+      {/* 3 Independent Tier Cards */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
+        {/* ─── KYC 1: ID & Selfie ─── */}
+        <div className="border border-border/50 rounded-2xl overflow-hidden bg-white flex flex-col min-w-0 shadow-sm">
+          <div className="px-5 py-4 border-b border-border/30 bg-surface/30 flex items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <IdCard className="h-4.5 w-4.5 text-[#155D5F] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-bold text-sm text-dark font-outfit leading-tight">
+                  KYC 1: ID &amp; Selfie
+                </h3>
+                <p className="text-[11px] font-medium text-slate/50 mt-0.5">
+                  Unlocks deposits
+                </p>
+              </div>
             </div>
-            {renderStatusBadge(idStatus)}
+            <TierStatusBadge status={tier1Status} />
           </div>
 
-          <div className="p-5 flex-1 space-y-4">
-            {/* Verification Badges */}
-            {(ninProviderVerified || idProviderVerified) && (
-              <div className="flex flex-wrap items-center gap-1.5 p-2 bg-[#F2FFFF] border border-[#CCFBF1] rounded-xl">
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded-md shadow-xs">
-                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                  {resolvedIdType} Verified
+          <div className="p-4 space-y-4">
+            {/* Government ID */}
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-surface/30 border border-border/30">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-dark flex items-center gap-1.5">
+                  <CreditCard className="h-3.5 w-3.5 text-slate/60" />
+                  {resolvedIdType}
                 </span>
-              </div>
-            )}
-
-            {/* Extracted Fields */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="col-span-2 p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <User className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Full Name</span>
-                </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {`${user?.firstName || ""} ${user?.lastName || ""}`.trim() || "Not Provided"}
-                </p>
+                <DocStatusBadge
+                  status={idDocStatus}
+                  hasSubmission={hasIdSubmission}
+                />
               </div>
 
-              <div className="p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <CreditCard className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">
-                    {resolvedIdType.toLowerCase().includes("passport")
-                      ? "Passport Number"
-                      : resolvedIdType.toLowerCase().includes("driver") || resolvedIdType.toLowerCase().includes("license")
-                      ? "Driver's License No."
-                      : "NIN / ID Number"}
+              <div className="flex items-center justify-between px-3 py-2 bg-white rounded-lg border border-border/30">
+                <div className="min-w-0">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 block">
+                    ID Number
+                  </span>
+                  <span
+                    className={`text-xs truncate block ${
+                      idNumber
+                        ? "font-mono font-bold text-dark"
+                        : "font-medium text-slate/40"
+                    }`}
+                  >
+                    {idNumber || "Not provided yet"}
                   </span>
                 </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {kycProfile.idNumber || user?.nin || "Not Provided"}
-                </p>
-              </div>
-
-              <div className="p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <Calendar className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Date of Birth</span>
-                </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {kycProfile.dateOfBirth
-                    ? format(new Date(kycProfile.dateOfBirth), "MMM dd, yyyy")
-                    : user?.dob
-                    ? format(new Date(user.dob), "MMM dd, yyyy")
-                    : "Not Provided"}
-                </p>
-              </div>
-
-              {nextOfKinName && (
-                <div className="col-span-2 p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                  <div className="flex items-center gap-1.5 text-slate/50">
-                    <Users className="h-3 w-3" />
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Next of Kin</span>
-                  </div>
-                  <p className="text-xs font-bold text-dark truncate">
-                    {nextOfKinName} {nextOfKinRel ? `(${nextOfKinRel})` : ""} {nextOfKinPhone ? `• ${nextOfKinPhone}` : ""}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Submitted ID Document Image */}
-            {(() => {
-              const effectiveIdUrl = idImageUrl || passportUrl;
-              const isEffectiveIdWeb = isWebUrl(effectiveIdUrl);
-              return (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-slate/50 uppercase tracking-wider">
-                      Submitted {resolvedIdType}
-                    </span>
-                    <span className="text-[9px] font-semibold text-slate/40">{idStatus}</span>
-                  </div>
-                  {isEffectiveIdWeb ? (
-                    isPdfUrl(effectiveIdUrl) ? (
-                      <div className="h-[180px] rounded-xl border border-border/40 bg-slate-50 flex flex-col items-center justify-center p-3 text-center space-y-2 shadow-inner">
-                        <FileText className="h-8 w-8 text-primary" />
-                        <p className="text-xs font-bold text-dark">PDF Document</p>
-                        <a
-                          href={effectiveIdUrl!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" /> View / Download PDF
-                        </a>
-                      </div>
+                {idNumber && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(idNumber, "idNumber")}
+                    className="text-slate/40 hover:text-[#155D5F] cursor-pointer ml-2"
+                    title="Copy ID number"
+                  >
+                    {copiedKey === "idNumber" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
                     ) : (
-                      <div
-                        className="relative group h-[180px] rounded-xl border border-border/40 overflow-hidden bg-slate-50 flex items-center justify-center cursor-pointer shadow-inner"
-                        onClick={() => setActiveLightboxImage(effectiveIdUrl)}
-                      >
-                        <img src={effectiveIdUrl!} alt="Uploaded ID" className="w-full h-full object-contain p-1.5" />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <div className="bg-white p-2.5 rounded-full shadow-md">
-                            <ZoomIn className="h-5 w-5 text-dark" />
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  ) : effectiveIdUrl ? (
-                    <div className="h-[180px] rounded-xl border border-amber-200 bg-amber-50/50 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                      <AlertTriangle className="h-5 w-5 text-amber-500" />
-                      <p className="text-[10px] font-bold text-dark">Mobile URI</p>
-                      <span className="text-[8px] font-mono text-slate/40 truncate max-w-[140px]">{effectiveIdUrl}</span>
-                    </div>
-                  ) : (
-                    <div className="h-[180px] rounded-xl border-2 border-dashed border-border/60 bg-surface/30 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                      <ImageIcon className="h-6 w-6 text-slate/30" />
-                      <p className="text-[10px] font-semibold text-slate/50">No ID uploaded</p>
-                    </div>
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {renderMediaBox(
+                idImageUrl,
+                resolvedIdType,
+                "No ID uploaded",
+                "image"
+              )}
+
+              {idDocStatus === "Rejected" && idRejectionReason && (
+                <p className="text-[11px] text-red-700 bg-red-50 border border-red-100 rounded-lg p-2">
+                  {idRejectionReason}
+                </p>
+              )}
+
+              {canEditKyc && hasIdSubmission && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  {idDocStatus !== "Rejected" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setRejectionInput("");
+                        setRejectTarget("ID");
+                      }}
+                      className="flex-1 h-8 rounded-lg border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      {idDocStatus === "Approved" ? "Revoke" : "Reject"}
+                    </Button>
+                  )}
+                  {idDocStatus !== "Approved" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => handleDocumentReview("ID", "Approved")}
+                      className="flex-1 h-8 rounded-lg bg-[#155D5F] hover:bg-[#155D5F]/90 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {busyAction === "doc:ID:Approved" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        "Approve"
+                      )}
+                    </Button>
                   )}
                 </div>
-              );
-            })()}
+              )}
+            </div>
 
-            {idStatus === "Rejected" && idReason && (
-              <div className="bg-red-50 border border-red-100 rounded-xl p-3 flex gap-2 text-red-700 text-xs">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
-                <div>
-                  <p className="font-bold">{resolvedIdType} Rejection Reason:</p>
-                  <p className="italic">{idReason}</p>
+            {/* Live Selfie */}
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-surface/30 border border-border/30">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-dark flex items-center gap-1.5">
+                  <Camera className="h-3.5 w-3.5 text-slate/60" />
+                  Selfie
+                </span>
+                <DocStatusBadge
+                  status={faceDocStatus}
+                  hasSubmission={hasFaceSubmission}
+                />
+              </div>
+
+              {renderMediaBox(
+                faceImageUrl,
+                "Selfie",
+                "No selfie uploaded",
+                "camera"
+              )}
+
+              {faceDocStatus === "Rejected" && faceRejectionReason && (
+                <p className="text-[11px] text-red-700 bg-red-50 border border-red-100 rounded-lg p-2">
+                  {faceRejectionReason}
+                </p>
+              )}
+
+              {canEditKyc && hasFaceSubmission && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  {faceDocStatus !== "Rejected" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setRejectionInput("");
+                        setRejectTarget("FACE");
+                      }}
+                      className="flex-1 h-8 rounded-lg border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      {faceDocStatus === "Approved" ? "Revoke" : "Reject"}
+                    </Button>
+                  )}
+                  {faceDocStatus !== "Approved" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => handleDocumentReview("FACE", "Approved")}
+                      className="flex-1 h-8 rounded-lg bg-[#155D5F] hover:bg-[#155D5F]/90 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {busyAction === "doc:FACE:Approved" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        "Approve"
+                      )}
+                    </Button>
+                  )}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
-          <div className="p-4 border-t border-border/30 bg-surface/10 flex items-center gap-2">
-            {idStatus === "Not Uploaded" ? (
-              <Button disabled variant="outline" className="w-full h-10 rounded-xl text-xs font-bold text-slate/40 border-border/40 cursor-not-allowed">
-                Awaiting {resolvedIdType} Upload
+          {canEditKyc && (
+            <div className="px-4 py-3.5 border-t border-border/30 bg-surface/20 flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy || (!canApproveTier1 && tier1Status === "NOT_STARTED")}
+                onClick={() => {
+                  setRejectionInput("");
+                  setRejectTarget("TIER_1");
+                }}
+                className="flex-1 h-9 rounded-xl border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+              >
+                Reject KYC 1
               </Button>
-            ) : idStatus === "Approved" ? (
-              <div className="flex items-center justify-between w-full gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-100 truncate">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" /> {resolvedIdType} Approved
-                </span>
-                <Button
-                  onClick={() => setRejectingDoc("ID")}
-                  disabled={isReviewing}
-                  variant="outline"
-                  className="h-9 px-3 rounded-xl border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
-                >
-                  Revoke ID
-                </Button>
-              </div>
-            ) : idStatus === "Rejected" ? (
-              <div className="flex items-center justify-between w-full gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-red-600 bg-red-50 px-2.5 py-1.5 rounded-xl border border-red-100 truncate">
-                  <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" /> Rejected
-                </span>
-                <Button
-                  onClick={() => handleReview("ID", "Approved")}
-                  disabled={isReviewing}
-                  className="h-9 px-3 rounded-xl bg-[#155D5F] hover:bg-[#0F4A4C] text-white text-xs font-bold cursor-pointer"
-                >
-                  Re-Approve ID
-                </Button>
-              </div>
-            ) : (
-              <>
-                <Button
-                  onClick={() => setRejectingDoc("ID")}
-                  disabled={isReviewing}
-                  variant="outline"
-                  className="flex-1 h-10 rounded-xl border-red-200 text-red-600 hover:bg-red-50 font-bold text-xs gap-1 cursor-pointer"
-                >
-                  <XCircle className="h-3.5 w-3.5" />
-                  Reject
-                </Button>
-                <Button
-                  onClick={() => handleReview("ID", "Approved")}
-                  disabled={isReviewing}
-                  className="flex-1 h-10 rounded-xl bg-[#155D5F] hover:bg-[#0F4A4C] text-white font-bold text-xs gap-1 shadow-sm cursor-pointer"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Approve ID
-                </Button>
-              </>
-            )}
-          </div>
+              <Button
+                type="button"
+                disabled={isBusy || !canApproveTier1 || tier1Status === "VERIFIED"}
+                onClick={() => handleTierAction(1, "VERIFIED")}
+                className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyAction === "tier:1:VERIFIED" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : tier1Status === "VERIFIED" ? (
+                  "Verified"
+                ) : (
+                  "Approve KYC 1"
+                )}
+              </Button>
+            </div>
+          )}
         </div>
 
-        {/* CARD 3: Proof of Address (Level 3) */}
-        <div className="border border-border/50 rounded-2xl overflow-hidden shadow-sm bg-white flex flex-col h-full w-full min-w-0">
-          <div className="p-5 border-b border-border/30 bg-surface/30 flex items-center justify-between">
-            <div className="space-y-0.5">
-              <h3 className="font-bold text-sm text-dark font-outfit">Proof of Address</h3>
-              <p className="text-[11px] font-medium text-slate/40">Residential Verification (Level 3)</p>
+        {/* ─── KYC 2: BVN & Next of Kin ─── */}
+        <div className="border border-border/50 rounded-2xl overflow-hidden bg-white flex flex-col min-w-0 shadow-sm">
+          <div className="px-5 py-4 border-b border-border/30 bg-surface/30 flex items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="h-4.5 w-4.5 text-[#155D5F] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-bold text-sm text-dark font-outfit leading-tight">
+                  KYC 2: BVN &amp; Next of Kin
+                </h3>
+                <p className="text-[11px] font-medium text-slate/50 mt-0.5">
+                  Unlocks withdrawals
+                </p>
+              </div>
             </div>
-            {renderStatusBadge(utilityStatus)}
+            <TierStatusBadge status={tier2Status} />
           </div>
 
-          <div className="p-5 flex-1 space-y-4">
-            {/* Extracted Fields */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="col-span-2 p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <MapPin className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Residential Address</span>
+          <div className="p-4 space-y-4">
+            {/* BVN */}
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-surface/30 border border-border/30">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-dark">BVN</span>
+                <DocStatusBadge
+                  status={bvnDocStatus}
+                  hasSubmission={hasBvnSubmission}
+                />
+              </div>
+
+              <div className="flex items-center justify-between px-3 py-2.5 bg-white rounded-lg border border-border/30">
+                <div className="min-w-0">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 block">
+                    BVN Number
+                  </span>
+                  <span
+                    className={`block mt-0.5 ${
+                      bvn
+                        ? "text-sm font-mono font-bold text-[#155D5F] tracking-wider"
+                        : "text-xs font-medium text-slate/40"
+                    }`}
+                  >
+                    {bvn || "Not provided yet"}
+                  </span>
                 </div>
-                <p className="text-xs font-bold text-dark">
-                  {user?.address || kycProfile.address || "Not Provided"}
-                </p>
-                {(user?.city || user?.state) && (
-                  <p className="text-[11px] font-medium text-slate/60">
-                    {[user?.city, user?.state, user?.country].filter(Boolean).join(", ")}
-                  </p>
+                {bvn && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(bvn, "bvn")}
+                    className="text-slate/40 hover:text-[#155D5F] cursor-pointer ml-2"
+                    title="Copy BVN"
+                  >
+                    {copiedKey === "bvn" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
                 )}
               </div>
 
-              <div className="p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <Building className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Provider / Type</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="p-2.5 bg-white border border-border/30 rounded-lg">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 flex items-center gap-1">
+                    <User className="h-2.5 w-2.5" /> Name
+                  </span>
+                  <p className="text-xs font-bold text-dark truncate mt-0.5">
+                    {displayName}
+                  </p>
                 </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {kycProfile.utilityProvider || "Utility Bill / Statement"}
-                </p>
-              </div>
-
-              <div className="p-2.5 bg-surface/40 border border-border/20 rounded-xl space-y-0.5">
-                <div className="flex items-center gap-1.5 text-slate/50">
-                  <User className="h-3 w-3" />
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Account Name</span>
-                </div>
-                <p className="text-xs font-bold text-dark truncate">
-                  {`${user?.firstName || ""} ${user?.lastName || ""}`.trim() || "Not Provided"}
-                </p>
-              </div>
-            </div>
-
-            {/* Document Image or PDF */}
-            <div className="space-y-1">
-              <span className="text-[10px] font-bold text-slate/50 uppercase tracking-wider">Submitted Document</span>
-              {isAddressDocWeb ? (
-                isPdfUrl(addressDocUrl) ? (
-                  <div className="h-[180px] rounded-xl border border-border/40 bg-slate-50 flex flex-col items-center justify-center p-3 text-center space-y-2 shadow-inner">
-                    <FileText className="h-8 w-8 text-primary" />
-                    <p className="text-xs font-bold text-dark">PDF Proof of Address</p>
-                    <a
-                      href={addressDocUrl!}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" /> View / Download PDF
-                    </a>
-                  </div>
-                ) : (
-                  <div
-                    className="relative group h-[180px] rounded-xl border border-border/40 overflow-hidden bg-slate-50 flex items-center justify-center cursor-pointer shadow-inner"
-                    onClick={() => setActiveLightboxImage(addressDocUrl)}
+                <div className="p-2.5 bg-white border border-border/30 rounded-lg">
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 flex items-center gap-1">
+                    <Calendar className="h-2.5 w-2.5" /> DOB
+                  </span>
+                  <p
+                    className={`text-xs truncate mt-0.5 ${
+                      dateOfBirth
+                        ? "font-bold text-dark"
+                        : "font-medium text-slate/40"
+                    }`}
                   >
-                    <img src={addressDocUrl!} alt="Address Document" className="w-full h-full object-contain p-1.5" />
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <div className="bg-white p-2.5 rounded-full shadow-md">
-                        <ZoomIn className="h-5 w-5 text-dark" />
-                      </div>
-                    </div>
-                  </div>
-                )
-              ) : addressDocUrl ? (
-                <div className="h-[180px] rounded-xl border border-amber-200 bg-amber-50/50 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                  <AlertTriangle className="h-5 w-5 text-amber-500" />
-                  <p className="text-[10px] font-bold text-dark">Mobile URI</p>
-                  <span className="text-[8px] font-mono text-slate/40 truncate max-w-[200px]">{addressDocUrl}</span>
+                    {safeFormatDate(dateOfBirth)}
+                  </p>
                 </div>
-              ) : utilityStatus === "Approved" ? (
-                <div className="h-[180px] rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                  <CheckCircle2 className="h-6 w-6 text-emerald-600" />
-                  <p className="text-xs font-bold text-emerald-800">Verified by Compliance</p>
-                  <p className="text-[10px] text-emerald-600 font-medium">No document attachment uploaded</p>
-                </div>
-              ) : (
-                <div className="h-[180px] rounded-xl border-2 border-dashed border-border/60 bg-surface/30 flex flex-col items-center justify-center p-2 text-center space-y-1">
-                  <ImageIcon className="h-6 w-6 text-slate/30" />
-                  <p className="text-[10px] font-semibold text-slate/50">No address document uploaded</p>
+              </div>
+
+              {bvnDocStatus === "Rejected" && bvnRejectionReason && (
+                <p className="text-[11px] text-red-700 bg-red-50 border border-red-100 rounded-lg p-2">
+                  {bvnRejectionReason}
+                </p>
+              )}
+
+              {canEditKyc && hasBvnSubmission && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  {bvnDocStatus !== "Rejected" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setRejectionInput("");
+                        setRejectTarget("BVN");
+                      }}
+                      className="flex-1 h-8 rounded-lg border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      {bvnDocStatus === "Approved" ? "Revoke" : "Reject"}
+                    </Button>
+                  )}
+                  {bvnDocStatus !== "Approved" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => handleDocumentReview("BVN", "Approved")}
+                      className="flex-1 h-8 rounded-lg bg-[#155D5F] hover:bg-[#155D5F]/90 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {busyAction === "doc:BVN:Approved" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        "Approve"
+                      )}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
 
-            {utilityStatus === "Rejected" && utilityReason && (
-              <div className="bg-red-50 border border-red-100 rounded-xl p-3 flex gap-2 text-red-700 text-xs">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
-                <div>
-                  <p className="font-bold">Rejection Reason:</p>
-                  <p className="italic">{utilityReason}</p>
+            {/* Next of Kin */}
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-surface/30 border border-border/30">
+              <span className="text-xs font-bold text-dark flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5 text-slate/60" />
+                Next of Kin
+              </span>
+
+              {nextOfKinName || nextOfKinPhone || nextOfKinRel ? (
+                <div className="space-y-2">
+                  <div className="p-2.5 bg-white border border-border/30 rounded-lg">
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 block">
+                      Full Name
+                    </span>
+                    <p
+                      className={`text-xs mt-0.5 ${
+                        nextOfKinName
+                          ? "font-bold text-dark"
+                          : "font-medium text-slate/40"
+                      }`}
+                    >
+                      {nextOfKinName || "Not provided yet"}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="p-2.5 bg-white border border-border/30 rounded-lg">
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 block">
+                        Relationship
+                      </span>
+                      <p
+                        className={`text-xs mt-0.5 ${
+                          nextOfKinRel
+                            ? "font-bold text-dark"
+                            : "font-medium text-slate/40"
+                        }`}
+                      >
+                        {nextOfKinRel || "Not provided yet"}
+                      </p>
+                    </div>
+                    <div className="p-2.5 bg-white border border-border/30 rounded-lg">
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 flex items-center gap-1">
+                        <Phone className="h-2.5 w-2.5" /> Phone
+                      </span>
+                      <p
+                        className={`text-xs mt-0.5 truncate ${
+                          nextOfKinPhone
+                            ? "font-bold font-mono text-dark"
+                            : "font-medium text-slate/40"
+                        }`}
+                      >
+                        {nextOfKinPhone || "Not provided yet"}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="py-5 rounded-xl border border-dashed border-border/60 bg-white/60 text-center">
+                  <p className="text-[11px] font-medium text-slate/40">
+                    Not provided yet
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="p-4 border-t border-border/30 bg-surface/10 flex items-center gap-2">
-            {utilityStatus === "Not Uploaded" ? (
-              <Button disabled variant="outline" className="w-full h-10 rounded-xl text-xs font-bold text-slate/40 border-border/40 cursor-not-allowed">
-                Awaiting Address Document
+          {canEditKyc && (
+            <div className="px-4 py-3.5 border-t border-border/30 bg-surface/20 flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy || (!canApproveTier2 && tier2Status === "NOT_STARTED")}
+                onClick={() => {
+                  setRejectionInput("");
+                  setRejectTarget("TIER_2");
+                }}
+                className="flex-1 h-9 rounded-xl border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+              >
+                Reject KYC 2
               </Button>
-            ) : utilityStatus === "Approved" ? (
-              <div className="flex items-center justify-between w-full gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-100 truncate">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" /> Level 3 Verified
-                </span>
-                <Button
-                  onClick={() => setRejectingDoc("UTILITY")}
-                  disabled={isReviewing}
-                  variant="outline"
-                  className="h-9 px-3 rounded-xl border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
-                >
-                  Revoke Level 3
-                </Button>
+              <Button
+                type="button"
+                disabled={isBusy || !canApproveTier2 || tier2Status === "VERIFIED"}
+                onClick={() => handleTierAction(2, "VERIFIED")}
+                className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyAction === "tier:2:VERIFIED" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : tier2Status === "VERIFIED" ? (
+                  "Verified"
+                ) : (
+                  "Approve KYC 2"
+                )}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* ─── KYC 3: Proof of Address ─── */}
+        <div className="border border-border/50 rounded-2xl overflow-hidden bg-white flex flex-col min-w-0 shadow-sm">
+          <div className="px-5 py-4 border-b border-border/30 bg-surface/30 flex items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <Home className="h-4.5 w-4.5 text-[#155D5F] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-bold text-sm text-dark font-outfit leading-tight">
+                  KYC 3: Proof of Address
+                </h3>
+                <p className="text-[11px] font-medium text-slate/50 mt-0.5">
+                  Unlocks investments
+                </p>
               </div>
-            ) : utilityStatus === "Rejected" ? (
-              <div className="flex items-center justify-between w-full gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-red-600 bg-red-50 px-2.5 py-1.5 rounded-xl border border-red-100 truncate">
-                  <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" /> Rejected
-                </span>
-                <Button
-                  onClick={() => handleReview("UTILITY", "Approved")}
-                  disabled={isReviewing}
-                  className="h-9 px-3 rounded-xl bg-[#155D5F] hover:bg-[#0F4A4C] text-white text-xs font-bold cursor-pointer"
-                >
-                  Re-Approve Level 3
-                </Button>
-              </div>
-            ) : (
-              <>
-                <Button
-                  onClick={() => setRejectingDoc("UTILITY")}
-                  disabled={isReviewing}
-                  variant="outline"
-                  className="flex-1 h-10 rounded-xl border-red-200 text-red-600 hover:bg-red-50 font-bold text-xs gap-1 cursor-pointer"
-                >
-                  <XCircle className="h-3.5 w-3.5" />
-                  Reject
-                </Button>
-                <Button
-                  onClick={() => handleReview("UTILITY", "Approved")}
-                  disabled={isReviewing}
-                  className="flex-1 h-10 rounded-xl bg-[#155D5F] hover:bg-[#0F4A4C] text-white font-bold text-xs gap-1 shadow-sm cursor-pointer"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Approve Level 3
-                </Button>
-              </>
-            )}
+            </div>
+            <TierStatusBadge status={tier3Status} />
           </div>
+
+          <div className="p-4 space-y-4">
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-surface/30 border border-border/30">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-dark flex items-center gap-1.5">
+                  <Building className="h-3.5 w-3.5 text-slate/60" />
+                  {utilityProvider}
+                </span>
+                <DocStatusBadge
+                  status={utilityDocStatus}
+                  hasSubmission={hasUtilitySubmission}
+                />
+              </div>
+
+              <div className="p-2.5 bg-white border border-border/30 rounded-lg space-y-0.5">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate/50 flex items-center gap-1">
+                  <MapPin className="h-2.5 w-2.5" /> Address
+                </span>
+                <p
+                  className={`text-xs ${
+                    address
+                      ? "font-bold text-dark"
+                      : "font-medium text-slate/40"
+                  }`}
+                >
+                  {address || "Not provided yet"}
+                </p>
+                {(city || stateVal || country) && (
+                  <p className="text-[11px] font-medium text-slate/60">
+                    {[city, stateVal, country].filter(Boolean).join(", ")}
+                  </p>
+                )}
+              </div>
+
+              {renderMediaBox(
+                addressDocUrl,
+                "Proof of Address",
+                "No document uploaded",
+                "image"
+              )}
+
+              {utilityDocStatus === "Rejected" && utilityRejectionReason && (
+                <p className="text-[11px] text-red-700 bg-red-50 border border-red-100 rounded-lg p-2">
+                  {utilityRejectionReason}
+                </p>
+              )}
+
+              {canEditKyc && hasUtilitySubmission && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  {utilityDocStatus !== "Rejected" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setRejectionInput("");
+                        setRejectTarget("UTILITY");
+                      }}
+                      className="flex-1 h-8 rounded-lg border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      {utilityDocStatus === "Approved" ? "Revoke" : "Reject"}
+                    </Button>
+                  )}
+                  {utilityDocStatus !== "Approved" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() =>
+                        handleDocumentReview("UTILITY", "Approved")
+                      }
+                      className="flex-1 h-8 rounded-lg bg-[#155D5F] hover:bg-[#155D5F]/90 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {busyAction === "doc:UTILITY:Approved" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        "Approve"
+                      )}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {canEditKyc && (
+            <div className="px-4 py-3.5 border-t border-border/30 bg-surface/20 flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy || (!canApproveTier3 && tier3Status === "NOT_STARTED")}
+                onClick={() => {
+                  setRejectionInput("");
+                  setRejectTarget("TIER_3");
+                }}
+                className="flex-1 h-9 rounded-xl border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+              >
+                Reject KYC 3
+              </Button>
+              <Button
+                type="button"
+                disabled={isBusy || !canApproveTier3 || tier3Status === "VERIFIED"}
+                onClick={() => handleTierAction(3, "VERIFIED")}
+                className="flex-1 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {busyAction === "tier:3:VERIFIED" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : tier3Status === "VERIFIED" ? (
+                  "Verified"
+                ) : (
+                  "Approve KYC 3"
+                )}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Lightbox Zoom Modal */}
+      {/* Lightbox Modal */}
       {activeLightboxImage && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-300">
-          <div className="absolute inset-0" onClick={() => setActiveLightboxImage(null)} />
-          <div className="relative w-full max-w-[800px] max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl flex flex-col gap-4 overflow-hidden z-10">
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => setActiveLightboxImage(null)}
+        >
+          <div
+            className="relative w-full max-w-[800px] max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl flex flex-col gap-4 overflow-hidden z-10"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between pb-3 border-b border-border/30">
-              <h3 className="font-bold font-outfit text-dark text-base">Document Preview</h3>
+              <h3 className="font-bold font-outfit text-dark text-base">
+                Document Preview
+              </h3>
               <button
+                type="button"
                 onClick={() => setActiveLightboxImage(null)}
                 className="h-8 w-8 rounded-full bg-surface hover:bg-slate-100 flex items-center justify-center text-slate cursor-pointer"
               >
@@ -1170,14 +1185,13 @@ export default function CredentialsVerificationPage({
               {isPdfUrl(activeLightboxImage) ? (
                 <div className="flex flex-col items-center justify-center gap-3 p-8 text-center">
                   <FileText className="h-16 w-16 text-primary" />
-                  <p className="text-sm font-semibold text-dark">PDF Document Preview</p>
                   <a
                     href={activeLightboxImage}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white font-bold text-xs shadow hover:bg-primary/90 transition-all cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white font-bold text-xs shadow hover:bg-primary/90 cursor-pointer"
                   >
-                    <ExternalLink className="h-4 w-4" /> Open PDF in New Window
+                    <ExternalLink className="h-4 w-4" /> Open PDF
                   </a>
                 </div>
               ) : (
@@ -1193,49 +1207,44 @@ export default function CredentialsVerificationPage({
       )}
 
       {/* Rejection Modal */}
-      {rejectingDoc && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-300">
-          <div className="absolute inset-0" onClick={() => setRejectingDoc(null)} />
-          <div className="relative bg-white rounded-[24px] w-full max-w-[450px] p-8 shadow-2xl border border-border/50 space-y-6 animate-in zoom-in-95 duration-500 z-10">
+      {rejectTarget && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => !isBusy && setRejectTarget(null)}
+        >
+          <div
+            className="relative bg-white rounded-[24px] w-full max-w-[440px] p-6 shadow-2xl border border-border/50 space-y-5 z-10"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
-              <div className="h-10 w-10 rounded-xl bg-red-50 flex items-center justify-center">
-                <XCircle className="h-5 w-5 text-red-500" />
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-red-50 flex items-center justify-center">
+                  <XCircle className="h-5 w-5 text-red-500" />
+                </div>
+                <h3 className="text-base font-bold font-outfit text-dark">
+                  Rejection Reason
+                </h3>
               </div>
               <button
-                onClick={() => setRejectingDoc(null)}
-                className="h-9 w-9 rounded-full flex items-center justify-center bg-surface hover:bg-surface/80 transition-colors cursor-pointer"
+                type="button"
+                disabled={isBusy}
+                onClick={() => setRejectTarget(null)}
+                className="h-8 w-8 rounded-full flex items-center justify-center bg-surface hover:bg-surface/80 cursor-pointer"
               >
-                <X className="h-4.5 w-4.5 text-slate/60" />
+                <X className="h-4 w-4 text-slate/60" />
               </button>
             </div>
 
-            <div className="space-y-1">
-              <h3 className="text-lg font-bold font-outfit text-dark">Specify Rejection Reason</h3>
-              <p className="text-xs font-semibold text-slate/50">
-                {rejectingDoc === "OVERALL"
-                  ? "Provide explanation for rejecting the user's overall KYC account status."
-                  : `Provide explanation for rejecting ${
-                      rejectingDoc === "ID" || rejectingDoc === "NIN" || rejectingDoc === "PASSPORT"
-                        ? resolvedIdType
-                        : rejectingDoc === "FACE"
-                        ? "Face Selfie"
-                        : rejectingDoc === "UTILITY"
-                        ? "Proof of Address (Level 3)"
-                        : "International Passport"
-                    }.`}
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex flex-col gap-2">
-                {presetReasons.map((reason, idx) => (
+            <div className="space-y-3">
+              <div className="flex flex-col gap-2 max-h-[190px] overflow-y-auto pr-1">
+                {PRESET_REASONS[rejectTarget].map((reason) => (
                   <button
-                    key={idx}
+                    key={reason}
                     type="button"
                     onClick={() => setRejectionInput(reason)}
-                    className={`p-3 rounded-xl border text-xs font-semibold text-left transition-all cursor-pointer ${
+                    className={`p-2.5 rounded-xl border text-xs font-semibold text-left transition-all cursor-pointer ${
                       rejectionInput === reason
-                        ? "bg-red-50/40 border-red-200 text-red-700 shadow-sm font-bold"
+                        ? "bg-red-50/60 border-red-200 text-red-700 font-bold"
                         : "bg-surface/30 border-border/30 text-slate hover:border-slate/40"
                     }`}
                   >
@@ -1244,24 +1253,37 @@ export default function CredentialsVerificationPage({
                 ))}
               </div>
 
-              <div className="space-y-2">
-                <label className="text-[11px] font-bold text-dark/70 ml-1">Custom Reason</label>
-                <textarea
-                  className="w-full min-h-[85px] p-3.5 bg-surface/50 border border-border/30 rounded-xl font-medium text-xs focus:ring-1 focus:ring-primary/20 outline-none transition-all resize-none"
-                  placeholder="Type additional details here..."
-                  value={rejectionInput}
-                  onChange={(e) => setRejectionInput(e.target.value)}
-                />
-              </div>
+              <textarea
+                className="w-full min-h-[76px] p-3 bg-surface/50 border border-border/30 rounded-xl font-medium text-xs focus:ring-1 focus:ring-red-200 outline-none resize-none"
+                placeholder="Write a reason..."
+                value={rejectionInput}
+                onChange={(e) => setRejectionInput(e.target.value)}
+              />
             </div>
 
-            <Button
-              onClick={handleRejectSubmit}
-              disabled={isReviewing || isUpdatingOverall}
-              className="w-full h-11 rounded-xl bg-red-500 hover:bg-red-600 text-white font-bold shadow-lg shadow-red-500/10 transition-all active:scale-95 cursor-pointer text-xs"
-            >
-              {isReviewing || isUpdatingOverall ? <Loader2 className="h-4 w-4 animate-spin mx-auto text-white" /> : "Confirm Rejection"}
-            </Button>
+            <div className="flex items-center gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => setRejectTarget(null)}
+                className="flex-1 h-10 rounded-xl font-bold text-xs cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleConfirmReject}
+                disabled={isBusy || !rejectionInput.trim()}
+                className="flex-1 h-10 rounded-xl bg-red-500 hover:bg-red-600 text-white font-bold text-xs cursor-pointer"
+              >
+                {isBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin mx-auto text-white" />
+                ) : (
+                  "Confirm Reject"
+                )}
+              </Button>
+            </div>
           </div>
         </div>
       )}

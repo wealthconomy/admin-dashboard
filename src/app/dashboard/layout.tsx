@@ -89,6 +89,11 @@ const sidebarItems: SidebarItem[] = [
         icon: Users,
       },
       {
+        name: "KYC Verification",
+        href: "/dashboard/users/kyc",
+        icon: ShieldCheck,
+      },
+      {
         name: "Activities Management",
         href: "/dashboard/users/activities",
         icon: Activity,

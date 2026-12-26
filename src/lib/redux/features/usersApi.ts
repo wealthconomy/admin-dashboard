@@ -1,5 +1,42 @@
 import { apiSlice } from "../apiSlice";
 
+export type KycTierStatus = "NOT_STARTED" | "PENDING" | "VERIFIED" | "REJECTED";
+export type KycDocReviewType =
+  | "ID"
+  | "NIN"
+  | "PASSPORT"
+  | "DRIVERS_LICENSE"
+  | "VOTERS_CARD"
+  | "FACE"
+  | "BVN"
+  | "UTILITY";
+
+export interface GetKycProfilesParams {
+  page?: number;
+  limit?: number;
+  q?: string;
+  sortBy?: string;
+  sortOrder?: "asc" | "desc";
+  period?: string;
+  from?: string;
+  to?: string;
+  tier1Status?: KycTierStatus | string;
+  tier2Status?: KycTierStatus | string;
+  tier3Status?: KycTierStatus | string;
+  kycStatus?: KycTierStatus | string;
+  kycLevel?: number | string;
+  populate?: string;
+}
+
+export interface UpdateKycTierPayload {
+  id: string;
+  status?: "VERIFIED" | "REJECTED" | "PENDING" | string;
+  tier?: 1 | 2 | 3;
+  reason?: string;
+  kycLevel?: number;
+  level?: number;
+}
+
 export const usersApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
     getUsers: builder.query({
@@ -26,6 +63,29 @@ export const usersApi = apiSlice.injectEndpoints({
     }),
     getUserCredentials: builder.query({
       query: (id: string) => `/admin/users/${id}/credentials`,
+      providesTags: (_result, _error, id) => [{ type: "Kyc", id }],
+    }),
+    // 3-Tier KYC Management Endpoints
+    getKycProfiles: builder.query<any, GetKycProfilesParams | void>({
+      query: (params) => {
+        const searchParams = new URLSearchParams();
+        if (params) {
+          Object.entries(params).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && value !== "") {
+              searchParams.append(key, String(value));
+            }
+          });
+        }
+        if (!searchParams.has("populate")) {
+          searchParams.append("populate", "user");
+        }
+        const queryString = searchParams.toString();
+        return `/admin/kyc${queryString ? `?${queryString}` : ""}`;
+      },
+      providesTags: ["Kyc"],
+    }),
+    getUserKycDetail: builder.query<any, string>({
+      query: (id: string) => `/admin/kyc/users/${id}`,
       providesTags: (_result, _error, id) => [{ type: "Kyc", id }],
     }),
     suspendUser: builder.mutation({
@@ -72,21 +132,41 @@ export const usersApi = apiSlice.injectEndpoints({
       }),
     }),
     // KYC Action Endpoints
-    reviewKycDocuments: builder.mutation<any, { id: string; documents: Array<{ type: string; status: "Approved" | "Rejected" | "Pending"; reason?: string }> }>({
+    reviewKycDocuments: builder.mutation<
+      any,
+      {
+        id: string;
+        documents: Array<{
+          type: KycDocReviewType | string;
+          status: "Approved" | "Rejected" | "Pending";
+          reason?: string;
+        }>;
+      }
+    >({
       query: ({ id, documents }) => ({
         url: `/admin/kyc/users/${id}/credentials/review`,
         method: "POST",
         body: { documents },
       }),
-      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Users"],
+      invalidatesTags: (_result, _error, { id }) => [
+        { type: "Users", id },
+        { type: "Kyc", id },
+        "Kyc",
+        "Users",
+      ],
     }),
-    updateOverallKycStatus: builder.mutation<any, { id: string; status?: string; reason?: string; kycLevel?: number; level?: number }>({
+    updateOverallKycStatus: builder.mutation<any, UpdateKycTierPayload>({
       query: ({ id, ...body }) => ({
         url: `/admin/kyc/users/${id}`,
         method: "PUT",
         body,
       }),
-      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Users"],
+      invalidatesTags: (_result, _error, { id }) => [
+        { type: "Users", id },
+        { type: "Kyc", id },
+        "Kyc",
+        "Users",
+      ],
     }),
     // Legacy aliases
     approveKycDoc: builder.mutation({
@@ -95,7 +175,7 @@ export const usersApi = apiSlice.injectEndpoints({
         method: "POST",
         body: { documents: [{ type: documentType, status: "Approved", reason: reason || "Document verified successfully" }] },
       }),
-      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Users"],
+      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Kyc", "Users"],
     }),
     rejectKycDoc: builder.mutation({
       query: ({ id, documentType, reason }) => ({
@@ -103,7 +183,7 @@ export const usersApi = apiSlice.injectEndpoints({
         method: "POST",
         body: { documents: [{ type: documentType, status: "Rejected", reason: reason || "Document rejected" }] },
       }),
-      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Users"],
+      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Kyc", "Users"],
     }),
     resetKycDoc: builder.mutation({
       query: ({ id, documentType, reason }) => ({
@@ -111,15 +191,15 @@ export const usersApi = apiSlice.injectEndpoints({
         method: "POST",
         body: { documents: [{ type: documentType, status: "Pending", reason: reason || "Reset" }] },
       }),
-      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Users"],
+      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Kyc", "Users"],
     }),
-    updateKycLevel: builder.mutation<any, { id: string; level?: number; kycLevel?: number; status?: string; reason?: string }>({
+    updateKycLevel: builder.mutation<any, UpdateKycTierPayload>({
       query: ({ id, ...body }) => ({
         url: `/admin/kyc/users/${id}`,
         method: "PUT",
         body,
       }),
-      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Users"],
+      invalidatesTags: (_result, _error, { id }) => [{ type: "Users", id }, { type: "Kyc", id }, "Kyc", "Users"],
     }),
     // Transactions
     getUserTransactions: builder.query({
@@ -211,6 +291,8 @@ export const {
   useGetUsersQuery,
   useGetUserDetailsQuery,
   useGetUserCredentialsQuery,
+  useGetKycProfilesQuery,
+  useGetUserKycDetailQuery,
   useSuspendUserMutation,
   useUnsuspendUserMutation,
   useBlockUserMutation,

@@ -321,22 +321,22 @@ export default function UserDetailPage({ params }: { params?: Promise<{ id: stri
           </div>
           <div className="flex items-center gap-4">
             {(() => {
-              // Determine if user KYC is verified
+              const rawStatus = String(user?.kycStatus || "").toUpperCase();
+              const lvl = Number(user?.kycLevel ?? 0);
               const isKycVerified =
-                user?.kycStatus === "VERIFIED" ||
-                user?.kycStatus === "verified" ||
-                user?.kycVerified === true ||
-                (Number(user?.kycLevel) >= 2 && user?.kycStatus !== "REJECTED");
-
-              const isKycRejected = user?.kycStatus === "REJECTED";
+                rawStatus === "VERIFIED" || user?.kycVerified === true;
+              const isKycRejected = rawStatus === "REJECTED";
+              const isKycPending = rawStatus === "PENDING";
 
               const badgeText = isKycVerified
-                ? `KYC Level ${user?.kycLevel || 2} Verified`
+                ? `KYC Level ${lvl > 0 ? lvl : 1} Verified`
                 : isKycRejected
                 ? "KYC Rejected"
-                : user?.kycStatus === "PENDING"
-                ? "KYC Pending"
-                : "Unverified";
+                : isKycPending
+                ? `KYC Pending${lvl > 0 ? ` (Level ${lvl})` : ""}`
+                : lvl > 0
+                ? `KYC Level ${lvl}`
+                : "KYC Not Started";
 
               const badgeStyle = isKycVerified
                 ? "bg-emerald-50 text-emerald-600 hover:bg-emerald-100/70"
@@ -565,15 +565,17 @@ export default function UserDetailPage({ params }: { params?: Promise<{ id: stri
               />
               <InfoItem label="Email Verification" value={user?.isVerified ? "Verified" : "Unverified"} />
               <InfoItem label="Biometric" value={user?.biometricsEnabled ? "Enabled" : "Disabled"} />
-              <InfoItem label="KYC Level" value={`Level ${user?.kycLevel || "N/A"}`} />
+              <InfoItem label="KYC Level" value={`Level ${user?.kycLevel ?? 0}`} />
               <InfoItem 
                 label="KYC Status" 
                 value={
-                  user?.kycStatus === "VERIFIED" || user?.kycVerified === true || (Number(user?.kycLevel) >= 2 && user?.kycStatus !== "REJECTED")
+                  String(user?.kycStatus || "").toUpperCase() === "VERIFIED" || user?.kycVerified === true
                     ? "Verified" 
-                    : user?.kycStatus === "REJECTED"
+                    : String(user?.kycStatus || "").toUpperCase() === "REJECTED"
                     ? "Rejected"
-                    : user?.kycStatus || "Pending"
+                    : String(user?.kycStatus || "").toUpperCase() === "PENDING"
+                    ? "Pending"
+                    : "Not Started"
                 } 
                 isStatus 
               />

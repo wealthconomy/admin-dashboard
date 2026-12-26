@@ -11,6 +11,7 @@ export interface DashboardPage {
 export const DASHBOARD_PAGES: DashboardPage[] = [
   { path: "/dashboard", label: "Overview", permissions: ["dashboard:view"] },
   { path: "/dashboard/users", label: "User Management", permissions: ["users:view", "users:edit"] },
+  { path: "/dashboard/users/kyc", label: "KYC Verification", permissions: ["kyc:read", "kyc:edit", "users:view", "users:edit"] },
   { path: "/dashboard/users/activities", label: "Activities Management", permissions: ["activities:view"] },
   { path: "/dashboard/users/transactions", label: "Transaction Management", permissions: ["transactions:view", "transactions:edit"] },
   { path: "/dashboard/users/deposits", label: "Deposits Management", permissions: ["transactions:view", "transactions:edit"] },
@@ -201,6 +202,13 @@ export function checkRoutePermission(pathname: string, user?: any): boolean {
     ) {
       return true;
     }
+    // Allow KYC queue if legacy role granted User Management page access
+    if (
+      matchingSection === "/dashboard/users/kyc" &&
+      allowedPages.includes("/dashboard/users")
+    ) {
+      return true;
+    }
   }
 
   return false;
@@ -253,9 +261,13 @@ export function hasPermission(requiredPermission: string, user?: any): boolean {
 
   if (permissions.length > 0) {
     if (permissions.includes(requiredPermission)) return true;
-    // Grant :view automatically if user holds :edit for the same resource
+    // Grant :view or :read automatically if user holds :edit for the same resource
     if (requiredPermission.endsWith(":view")) {
       const editVariant = requiredPermission.replace(/:view$/, ":edit");
+      if (permissions.includes(editVariant)) return true;
+    }
+    if (requiredPermission.endsWith(":read")) {
+      const editVariant = requiredPermission.replace(/:read$/, ":edit");
       if (permissions.includes(editVariant)) return true;
     }
     return false;
