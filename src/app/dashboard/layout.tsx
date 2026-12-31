@@ -48,18 +48,29 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { NotificationProvider, useNotifications } from "@/context/NotificationContext";
+import {
+  NotificationProvider,
+  useNotifications,
+} from "@/context/NotificationContext";
 import { SocketProvider } from "@/context/SocketContext";
-import { UnreadCountProvider, useUnreadCounts } from "@/context/UnreadCountContext";
+import {
+  UnreadCountProvider,
+  useUnreadCounts,
+} from "@/context/UnreadCountContext";
 import {
   InterestDisbursementProvider,
   useInterestDisbursement,
 } from "@/context/InterestDisbursementContext";
 import { toast } from "sonner";
 import { AdminChatWidget } from "@/components/AdminChatWidget";
-import { selectIsAccessDenied, setAccessDenied } from "@/lib/redux/features/authSlice";
+import {
+  selectIsAccessDenied,
+  setAccessDenied,
+} from "@/lib/redux/features/authSlice";
 import { useGetWealthGroupReportsQuery } from "@/lib/redux/features/supportApi";
 import { useGetAdminWithdrawalsQuery } from "@/lib/redux/features/paymentsApi";
+import { useGetKycProfilesQuery } from "@/lib/redux/features/usersApi";
+import { unwrapKycList } from "@/components/dashboard/kyc/kycUtils";
 
 interface SubItem {
   name: string;
@@ -117,25 +128,42 @@ const sidebarItems: SidebarItem[] = [
   },
   { name: "Blog Management", icon: BookOpen, href: "/dashboard/blog" },
   { name: "Library Management", icon: Library, href: "/dashboard/library" },
-  { name: "Financial Assessments", icon: HelpCircle, href: "/dashboard/assessments" },
+  {
+    name: "Financial Assessments",
+    icon: HelpCircle,
+    href: "/dashboard/assessments",
+  },
   { name: "Support Centre", icon: LifeBuoy, href: "/dashboard/support" },
   { name: "Group Reports", icon: Flag, href: "/dashboard/group-reports" },
   { name: "Users Referrals", icon: UserPlus, href: "/dashboard/referrals" },
-  { name: "Push Notifications", icon: Send, href: "/dashboard/push-notifications" },
+  {
+    name: "Push Notifications",
+    icon: Send,
+    href: "/dashboard/push-notifications",
+  },
   { name: "Reports & Analytics", icon: BarChart, href: "/dashboard/reports" },
   { name: "Newsletter Subscribers", icon: Mail, href: "/dashboard/newsletter" },
   { name: "Admin Management", icon: ShieldCheck, href: "/dashboard/admin" },
   { name: "System Audit Logs", icon: Terminal, href: "/dashboard/audit-logs" },
-  { name: "System Configuration", icon: Sliders, href: "/dashboard/system-config" },
+  {
+    name: "System Configuration",
+    icon: Sliders,
+    href: "/dashboard/system-config",
+  },
   { name: "Account Settings", icon: Settings, href: "/dashboard/settings" },
 ];
 
-import { checkRoutePermission, getFirstAllowedRoute, hasPermission, syncUserPermissionsCache } from "@/lib/permissions";
+import {
+  checkRoutePermission,
+  getFirstAllowedRoute,
+  hasPermission,
+  syncUserPermissionsCache,
+} from "@/lib/permissions";
 
-function DashboardHeader({ 
-  setIsSidebarOpen, 
+function DashboardHeader({
+  setIsSidebarOpen,
   setShowLogoutModal,
-}: { 
+}: {
   setIsSidebarOpen: (val: boolean) => void;
   setShowLogoutModal: (val: boolean) => void;
   adminTeamRole?: string;
@@ -158,7 +186,10 @@ function DashboardHeader({
     }
   }, [user]);
 
-  const adminAvatar = user?.imageUrl || user?.image || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=256&auto=format&fit=crop";
+  const adminAvatar =
+    user?.imageUrl ||
+    user?.image ||
+    "https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=256&auto=format&fit=crop";
 
   return (
     <header className="h-[73px] bg-white border-b border-border/50 flex items-center justify-between px-4 sm:px-8 shrink-0">
@@ -172,7 +203,10 @@ function DashboardHeader({
       </div>
 
       <div className="hidden lg:block">
-        <h2 className="text-lg font-bold font-outfit text-dark whitespace-nowrap" suppressHydrationWarning>
+        <h2
+          className="text-lg font-bold font-outfit text-dark whitespace-nowrap"
+          suppressHydrationWarning
+        >
           Hi {adminName}
         </h2>
       </div>
@@ -222,16 +256,20 @@ function DashboardHeader({
               {notifications.slice(0, 5).map((n) => (
                 <div
                   key={n.id}
-                  className={`p-4 flex gap-3 hover:bg-surface/50 border-b border-border/10 cursor-pointer transition-colors group ${n.status === 'unread' ? 'bg-primary/[0.02]' : ''}`}
+                  className={`p-4 flex gap-3 hover:bg-surface/50 border-b border-border/10 cursor-pointer transition-colors group ${n.status === "unread" ? "bg-primary/[0.02]" : ""}`}
                   onClick={() => router.push("/dashboard/notifications")}
                 >
                   <div
                     className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
-                      n.color === 'emerald' ? 'text-emerald-600 bg-emerald-50' : 
-                      n.color === 'blue' ? 'text-blue-600 bg-blue-50' :
-                      n.color === 'purple' ? 'text-purple-600 bg-purple-50' :
-                      n.color === 'orange' ? 'text-orange-600 bg-orange-50' :
-                      'text-slate-600 bg-slate-50'
+                      n.color === "emerald"
+                        ? "text-emerald-600 bg-emerald-50"
+                        : n.color === "blue"
+                          ? "text-blue-600 bg-blue-50"
+                          : n.color === "purple"
+                            ? "text-purple-600 bg-purple-50"
+                            : n.color === "orange"
+                              ? "text-orange-600 bg-orange-50"
+                              : "text-slate-600 bg-slate-50"
                     }`}
                   >
                     <n.icon className="h-5 w-5" />
@@ -239,8 +277,11 @@ function DashboardHeader({
                   <div className="flex-1 space-y-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        {n.status === 'unread' && (
-                          <span className="h-2 w-2 rounded-full bg-red-500 shrink-0" title="Unread" />
+                        {n.status === "unread" && (
+                          <span
+                            className="h-2 w-2 rounded-full bg-red-500 shrink-0"
+                            title="Unread"
+                          />
                         )}
                         <p className="text-[12px] font-bold text-dark group-hover:text-primary transition-colors truncate">
                           {n.title}
@@ -273,10 +314,7 @@ function DashboardHeader({
           className="hover:opacity-80 transition-opacity"
         >
           <Avatar className="h-8 w-8 border border-border/50">
-            <AvatarImage
-              src={adminAvatar}
-              alt={adminName}
-            />
+            <AvatarImage src={adminAvatar} alt={adminName} />
             <AvatarFallback className="bg-primary/5 text-primary text-xs font-bold">
               {adminName.charAt(0)}
             </AvatarFallback>
@@ -304,27 +342,28 @@ function DashboardHeader({
   );
 }
 
-function DashboardLayoutContent({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const { totalSupportUnread } = useUnreadCounts();
-  const { data: pendingReportsData } = useGetWealthGroupReportsQuery({ status: "PENDING" }, { pollingInterval: 15000 });
+  const { data: pendingReportsData } = useGetWealthGroupReportsQuery(
+    { status: "PENDING" },
+    { pollingInterval: 15000 },
+  );
 
   const pendingReportsCount = useMemo(() => {
     if (!pendingReportsData) return 0;
-    if (typeof pendingReportsData?.data?.totalCount === "number") return pendingReportsData.data.totalCount;
-    if (typeof pendingReportsData?.totalCount === "number") return pendingReportsData.totalCount;
+    if (typeof pendingReportsData?.data?.totalCount === "number")
+      return pendingReportsData.data.totalCount;
+    if (typeof pendingReportsData?.totalCount === "number")
+      return pendingReportsData.totalCount;
     const items = Array.isArray(pendingReportsData?.data?.items)
       ? pendingReportsData.data.items
       : Array.isArray(pendingReportsData?.items)
-      ? pendingReportsData.items
-      : Array.isArray(pendingReportsData?.data)
-      ? pendingReportsData.data
-      : Array.isArray(pendingReportsData)
-      ? pendingReportsData
-      : [];
+        ? pendingReportsData.items
+        : Array.isArray(pendingReportsData?.data)
+          ? pendingReportsData.data
+          : Array.isArray(pendingReportsData)
+            ? pendingReportsData
+            : [];
     return items.length;
   }, [pendingReportsData]);
 
@@ -348,22 +387,23 @@ function DashboardLayoutContent({
       skip: !canViewTransactions,
       pollingInterval: 30000,
       refetchOnFocus: true,
-    }
+    },
   );
 
   const pendingManualWithdrawalsCount = useMemo(() => {
     if (!pendingManualWithdrawalsData) return 0;
-    const inner = pendingManualWithdrawalsData?.data ?? pendingManualWithdrawalsData;
+    const inner =
+      pendingManualWithdrawalsData?.data ?? pendingManualWithdrawalsData;
     if (typeof inner?.totalCount === "number") return inner.totalCount;
     if (typeof inner?.total === "number") return inner.total;
     if (typeof inner?.meta?.total === "number") return inner.meta.total;
     const items = Array.isArray(inner?.items)
       ? inner.items
       : Array.isArray(inner?.withdrawals)
-      ? inner.withdrawals
-      : Array.isArray(inner)
-      ? inner
-      : [];
+        ? inner.withdrawals
+        : Array.isArray(inner)
+          ? inner
+          : [];
     return items.length;
   }, [pendingManualWithdrawalsData]);
 
@@ -386,11 +426,53 @@ function DashboardLayoutContent({
             label: "View Withdrawals",
             onClick: () => router.push("/dashboard/users/withdrawals"),
           },
-        }
+        },
       );
     }
     prevPendingWithdrawalsRef.current = pendingManualWithdrawalsCount;
   }, [pendingManualWithdrawalsCount, pendingManualWithdrawalsData, router]);
+
+  const canReadKyc =
+    hasPermission("kyc:read", userMe) || hasPermission("users:view", userMe);
+  const { data: pendingKycData } = useGetKycProfilesQuery(
+    { kycStatus: "PENDING", page: 1, limit: 1 },
+    {
+      skip: !canReadKyc,
+      pollingInterval: 30000,
+      refetchOnFocus: true,
+    },
+  );
+
+  const pendingKycCount = useMemo(() => {
+    if (!pendingKycData) return 0;
+    return unwrapKycList(pendingKycData).totalCount;
+  }, [pendingKycData]);
+
+  // Trigger a live toast alert whenever new pending KYC submissions arrive
+  const prevPendingKycRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pendingKycData) return;
+    if (
+      prevPendingKycRef.current !== null &&
+      pendingKycCount > prevPendingKycRef.current
+    ) {
+      const diff = pendingKycCount - prevPendingKycRef.current;
+      toast.info(
+        `${diff} new KYC verification${diff === 1 ? "" : "s"} pending`,
+        {
+          description: `You now have ${pendingKycCount} pending KYC submission${pendingKycCount === 1 ? "" : "s"} to review.`,
+          duration: 10000,
+          action: {
+            label: "Review KYC",
+            onClick: () => router.push("/dashboard/users/kyc"),
+          },
+        },
+      );
+    }
+    prevPendingKycRef.current = pendingKycCount;
+  }, [pendingKycCount, pendingKycData, router]);
+
+  const userOpsPendingCount = pendingManualWithdrawalsCount + pendingKycCount;
 
   // Mount effect to eliminate SSR hydration mismatch
   useEffect(() => {
@@ -407,7 +489,12 @@ function DashboardLayoutContent({
 
   // Sync cache whenever the full user profile from API has allowedPages/permissions
   useEffect(() => {
-    if (meData?.data && (meData.data.allowedPages?.length > 0 || meData.data.permissions?.length > 0 || meData.data.customRoleId)) {
+    if (
+      meData?.data &&
+      (meData.data.allowedPages?.length > 0 ||
+        meData.data.permissions?.length > 0 ||
+        meData.data.customRoleId)
+    ) {
       syncUserPermissionsCache(meData.data);
     }
   }, [meData]);
@@ -416,7 +503,7 @@ function DashboardLayoutContent({
     setExpandedItems((prev) =>
       prev.includes(itemName)
         ? prev.filter((i) => i !== itemName)
-        : [...prev, itemName]
+        : [...prev, itemName],
     );
   };
 
@@ -445,7 +532,6 @@ function DashboardLayoutContent({
       }
     }
   }, [mounted, isCheckingAccess, pathname, userMe, router]);
-
 
   return (
     <>
@@ -496,32 +582,52 @@ function DashboardLayoutContent({
                       <span className="font-medium text-sm">{item.name}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      {item.name === "Support Centre" && totalSupportUnread > 0 && (
-                        <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                          isActive || isChildActive ? "bg-white text-primary" : "bg-primary text-white"
-                        }`}>
-                          {totalSupportUnread}
-                        </span>
-                      )}
-                      {item.name === "User Operations" && pendingManualWithdrawalsCount > 0 && (
-                        <span
-                          title={`${pendingManualWithdrawalsCount} pending manual withdrawal(s)`}
-                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                            isActive || isChildActive
-                              ? "bg-white text-primary"
-                              : "bg-primary text-white"
-                          }`}
-                        >
-                          {pendingManualWithdrawalsCount}
-                        </span>
-                      )}
-                      {item.name === "Group Reports" && pendingReportsCount > 0 && (
-                        <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                          isActive || isChildActive ? "bg-white text-primary" : "bg-primary text-white"
-                        }`}>
-                          {pendingReportsCount}
-                        </span>
-                      )}
+                      {item.name === "Support Centre" &&
+                        totalSupportUnread > 0 && (
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              isActive || isChildActive
+                                ? "bg-white text-primary"
+                                : "bg-primary text-white"
+                            }`}
+                          >
+                            {totalSupportUnread}
+                          </span>
+                        )}
+                      {item.name === "User Operations" &&
+                        userOpsPendingCount > 0 && (
+                          <span
+                            title={[
+                              pendingKycCount > 0
+                                ? `${pendingKycCount} pending KYC`
+                                : "",
+                              pendingManualWithdrawalsCount > 0
+                                ? `${pendingManualWithdrawalsCount} pending manual withdrawal(s)`
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" • ")}
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              isActive || isChildActive
+                                ? "bg-white text-primary"
+                                : "bg-primary text-white"
+                            }`}
+                          >
+                            {userOpsPendingCount}
+                          </span>
+                        )}
+                      {item.name === "Group Reports" &&
+                        pendingReportsCount > 0 && (
+                          <span
+                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                              isActive || isChildActive
+                                ? "bg-white text-primary"
+                                : "bg-primary text-white"
+                            }`}
+                          >
+                            {pendingReportsCount}
+                          </span>
+                        )}
                       {item.hasDropdown && (
                         <ChevronDown
                           className={`h-4 w-4 transition-transform duration-200 ${
@@ -550,11 +656,18 @@ function DashboardLayoutContent({
                               <sub.icon className="h-4 w-4" />
                               {sub.name}
                             </span>
-                            {sub.name === "Withdrawals" && pendingManualWithdrawalsCount > 0 && (
-                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
-                                {pendingManualWithdrawalsCount}
-                              </span>
-                            )}
+                            {sub.name === "KYC Verification" &&
+                              pendingKycCount > 0 && (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
+                                  {pendingKycCount}
+                                </span>
+                              )}
+                            {sub.name === "Withdrawals" &&
+                              pendingManualWithdrawalsCount > 0 && (
+                                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
+                                  {pendingManualWithdrawalsCount}
+                                </span>
+                              )}
                           </Link>
                         );
                       })}
@@ -632,34 +745,47 @@ function DashboardLayoutContent({
                       >
                         <div className="flex items-center gap-3">
                           <item.icon className="h-5 w-5" />
-                          <span className="font-medium text-sm">{item.name}</span>
+                          <span className="font-medium text-sm">
+                            {item.name}
+                          </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          {item.name === "Support Centre" && totalSupportUnread > 0 && (
-                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                              isActive || isChildActive ? "bg-white text-primary" : "bg-primary text-white"
-                            }`}>
-                              {totalSupportUnread}
-                            </span>
-                          )}
-                          {item.name === "User Operations" && pendingManualWithdrawalsCount > 0 && (
-                            <span
-                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                                isActive || isChildActive
-                                  ? "bg-white text-primary"
-                                  : "bg-primary text-white"
-                              }`}
-                            >
-                              {pendingManualWithdrawalsCount}
-                            </span>
-                          )}
-                          {item.name === "Group Reports" && pendingReportsCount > 0 && (
-                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                              isActive || isChildActive ? "bg-white text-primary" : "bg-primary text-white"
-                            }`}>
-                              {pendingReportsCount}
-                            </span>
-                          )}
+                          {item.name === "Support Centre" &&
+                            totalSupportUnread > 0 && (
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                  isActive || isChildActive
+                                    ? "bg-white text-primary"
+                                    : "bg-primary text-white"
+                                }`}
+                              >
+                                {totalSupportUnread}
+                              </span>
+                            )}
+                          {item.name === "User Operations" &&
+                            userOpsPendingCount > 0 && (
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                  isActive || isChildActive
+                                    ? "bg-white text-primary"
+                                    : "bg-primary text-white"
+                                }`}
+                              >
+                                {userOpsPendingCount}
+                              </span>
+                            )}
+                          {item.name === "Group Reports" &&
+                            pendingReportsCount > 0 && (
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                  isActive || isChildActive
+                                    ? "bg-white text-primary"
+                                    : "bg-primary text-white"
+                                }`}
+                              >
+                                {pendingReportsCount}
+                              </span>
+                            )}
                           {item.hasDropdown && (
                             <ChevronDown
                               className={`h-4 w-4 transition-transform duration-200 ${
@@ -689,11 +815,18 @@ function DashboardLayoutContent({
                                   <sub.icon className="h-4 w-4" />
                                   {sub.name}
                                 </span>
-                                {sub.name === "Withdrawals" && pendingManualWithdrawalsCount > 0 && (
-                                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
-                                    {pendingManualWithdrawalsCount}
-                                  </span>
-                                )}
+                                {sub.name === "KYC Verification" &&
+                                  pendingKycCount > 0 && (
+                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
+                                      {pendingKycCount}
+                                    </span>
+                                  )}
+                                {sub.name === "Withdrawals" &&
+                                  pendingManualWithdrawalsCount > 0 && (
+                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-primary text-white">
+                                      {pendingManualWithdrawalsCount}
+                                    </span>
+                                  )}
                               </Link>
                             );
                           })}
@@ -726,13 +859,18 @@ function DashboardLayoutContent({
             setIsSidebarOpen={setIsSidebarOpen}
             setShowLogoutModal={setShowLogoutModal}
           />
-          <main id="main-scroll-container" className="flex-1 overflow-y-auto p-4 md:p-8 bg-surface flex flex-col">
+          <main
+            id="main-scroll-container"
+            className="flex-1 overflow-y-auto p-4 md:p-8 bg-surface flex flex-col"
+          >
             {/* Show smooth loading spinner on initial mount or during route transition */}
             {!mounted || isCheckingAccess ? (
               <div className="flex-1 flex items-center justify-center min-h-[500px]">
                 <div className="flex flex-col items-center gap-3 text-slate/40">
                   <div className="h-8 w-8 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-                  <span className="text-xs font-medium">Checking access...</span>
+                  <span className="text-xs font-medium">
+                    Checking access...
+                  </span>
                 </div>
               </div>
             ) : isBlocked ? (
@@ -749,7 +887,9 @@ function DashboardLayoutContent({
                       Access Restricted
                     </h3>
                     <p className="text-sm font-medium text-slate/60 leading-relaxed">
-                      You do not have permission to view or modify this section. Please select an authorized menu item from the sidebar or contact your Super Administrator.
+                      You do not have permission to view or modify this section.
+                      Please select an authorized menu item from the sidebar or
+                      contact your Super Administrator.
                     </p>
                   </div>
                 </div>
@@ -777,8 +917,8 @@ function DashboardLayoutContent({
                     Log out of dashboard?
                   </h3>
                   <p className="text-sm font-medium text-slate/50">
-                    Are you sure you want to log out? You will need to enter your
-                    credentials to access the admin panel again.
+                    Are you sure you want to log out? You will need to enter
+                    your credentials to access the admin panel again.
                   </p>
                 </div>
               </div>

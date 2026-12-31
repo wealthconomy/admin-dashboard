@@ -30,7 +30,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useGetKycProfilesQuery } from "@/lib/redux/features/usersApi";
+import {
+  useGetKycProfilesQuery,
+  useGetUsersQuery,
+} from "@/lib/redux/features/usersApi";
 import { useGetMeQuery } from "@/lib/redux/features/authApi";
 import { hasPermission } from "@/lib/permissions";
 import {
@@ -83,16 +86,81 @@ function MiniTierBadge({ status }: { status?: string | null }) {
   );
 }
 
-function getProfileUser(profile: KycProfileData) {
-  const u = profile.user;
+function getProfileUser(
+  profile: KycProfileData,
+  userMap: Map<string, any>
+) {
+  const nestedUser =
+    profile.user ||
+    (profile as any).customer ||
+    (profile as any).userProfile ||
+    {};
+
+  const userId = String(
+    profile.userId ||
+      (profile as any).user_id ||
+      nestedUser?.id ||
+      nestedUser?._id ||
+      ""
+  );
+  const rawEmail = String(
+    nestedUser?.email || (profile as any).email || ""
+  ).trim();
+
+  const matchedUser =
+    (userId ? userMap.get(userId) : undefined) ||
+    (rawEmail ? userMap.get(rawEmail.toLowerCase()) : undefined) ||
+    {};
+
+  const firstName =
+    nestedUser?.firstName ||
+    nestedUser?.first_name ||
+    (profile as any).firstName ||
+    (profile as any).first_name ||
+    matchedUser?.firstName ||
+    matchedUser?.first_name ||
+    "";
+  const lastName =
+    nestedUser?.lastName ||
+    nestedUser?.last_name ||
+    (profile as any).lastName ||
+    (profile as any).last_name ||
+    matchedUser?.lastName ||
+    matchedUser?.last_name ||
+    "";
+
+  const email =
+    rawEmail ||
+    matchedUser?.email ||
+    "—";
+
   const fullName =
-    `${u?.firstName || ""} ${u?.lastName || ""}`.trim() ||
-    u?.name ||
-    "Unknown User";
-  const email = u?.email || "—";
-  const avatar = u?.imageUrl || "";
-  const userId = profile.userId || u?.id || "";
-  return { fullName, email, avatar, userId };
+    `${firstName} ${lastName}`.trim() ||
+    nestedUser?.name ||
+    nestedUser?.fullName ||
+    (profile as any).name ||
+    (profile as any).fullName ||
+    matchedUser?.name ||
+    matchedUser?.fullName ||
+    (email !== "—" ? email : "Unknown User");
+
+  const avatar =
+    nestedUser?.imageUrl ||
+    nestedUser?.avatarUrl ||
+    nestedUser?.avatar ||
+    (profile as any).imageUrl ||
+    (profile as any).avatarUrl ||
+    matchedUser?.imageUrl ||
+    matchedUser?.avatarUrl ||
+    matchedUser?.avatar ||
+    "";
+
+  return {
+    fullName,
+    email,
+    avatar,
+    userId: userId || String(matchedUser?.id || matchedUser?._id || ""),
+  };
 }
 
 export default function KycVerificationQueuePage() {
@@ -185,6 +253,32 @@ export default function KycVerificationQueuePage() {
     skip: !canReadKyc,
     refetchOnMountOrArgChange: true,
   });
+
+  const { data: allUsersData } = useGetUsersQuery(
+    { limit: 500 },
+    { skip: !canReadKyc }
+  );
+
+  const userMap = useMemo(() => {
+    const map = new Map<string, any>();
+    const rawList = Array.isArray(allUsersData)
+      ? allUsersData
+      : Array.isArray(allUsersData?.data)
+      ? allUsersData.data
+      : Array.isArray(allUsersData?.data?.items)
+      ? allUsersData.data.items
+      : Array.isArray(allUsersData?.items)
+      ? allUsersData.items
+      : [];
+
+    rawList.forEach((u: any) => {
+      if (u?.id) map.set(String(u.id), u);
+      if (u?._id) map.set(String(u._id), u);
+      if (u?.userId) map.set(String(u.userId), u);
+      if (u?.email) map.set(String(u.email).toLowerCase(), u);
+    });
+    return map;
+  }, [allUsersData]);
 
   const { items, totalCount, totalPages } = useMemo(
     () => unwrapKycList(kycResponse),
@@ -611,9 +705,13 @@ export default function KycVerificationQueuePage() {
               ) : (
                 items.map((profile) => {
                   const { fullName, email, avatar, userId } =
-                    getProfileUser(profile);
+                    getProfileUser(profile, userMap);
+                  const matchedUser = userId ? userMap.get(userId) : undefined;
                   const lvl = Number(
-                    profile.kycLevel ?? profile.user?.kycLevel ?? 0
+                    profile.kycLevel ??
+                      profile.user?.kycLevel ??
+                      matchedUser?.kycLevel ??
+                      0
                   );
                   const updatedAt = profile.updatedAt || profile.createdAt;
 
